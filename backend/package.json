@@ -1,0 +1,38 @@
+{
+  "name": "notespace-backend",
+  "version": "1.0.0",
+  "description": "NoteSpace API",
+  "scripts": {
+    "test": "node tests/api.test.mjs && node tests/security.test.mjs",
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "migrate": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "generate": "prisma generate",
+    "postinstall": "prisma generate",
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/restore.mjs",
+    "cleanup:test-data": "node scripts/cleanup-test-data.mjs",
+    "test:production": "node tests/production.test.mjs",
+    "test:versions": "node tests/versions.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
+    "prisma": "^6.19.3",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

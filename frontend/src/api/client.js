@@ -1,0 +1,62 @@
+import axios from 'axios';
+
+export const api = axios.create({ baseURL: '/api', withCredentials: true });
+
+// Any 401 outside the auth endpoints means the session is gone.
+api.interceptors.response.use(
+  (res) => res,
+  (err) => {
+    const url = err.config?.url || '';
+    if (err.response?.status === 401 && !url.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('ns:unauthorized'));
+    }
+    return Promise.reject(err);
+  },
+);
+
+export const errorMessage = (err, fallback = 'Something went wrong') =>
+  err?.response?.data?.error || (err?.request && !err.response ? 'Cannot reach the server' : err?.message) || fallback;
+
+export const attachmentUrl = (id, download = false) => `/api/attachments/${id}/file${download ? '?download=1' : ''}`;
+
+export const notesApi = {
+  list: (params) => api.get('/notes', { params }).then((r) => r.data), // { notes, hasMore }
+  get: (id) => api.get(`/notes/${id}`).then((r) => r.data.note),
+  create: (data = {}) => api.post('/notes', data).then((r) => r.data.note),
+  update: (id, data) => api.patch(`/notes/${id}`, data).then((r) => r.data.note),
+  trash: (id) => api.delete(`/notes/${id}`),
+  restore: (id) => api.post(`/notes/${id}/restore`),
+  destroy: (id) => api.delete(`/notes/${id}/permanent`),
+  emptyTrash: () => api.delete('/notes/trash').then((r) => r.data.count),
+  upload: (id, file, onProgress) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api
+      .post(`/notes/${id}/attachments`, form, {
+        onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
+      })
+      .then((r) => r.data.attachment);
+  },
+  deleteAttachment: (id) => api.delete(`/attachments/${id}`),
+};
+
+export const versionsApi = {
+  list: (noteId) => api.get(`/notes/${noteId}/versions`).then((r) => r.data.versions),
+  get: (noteId, versionId) => api.get(`/notes/${noteId}/versions/${versionId}`).then((r) => r.data.version),
+  restore: (noteId, versionId, baseRevision) =>
+    api.post(`/notes/${noteId}/versions/${versionId}/restore`, { baseRevision }).then((r) => r.data.note),
+};
+
+export const foldersApi = {
+  list: () => api.get('/folders').then((r) => r.data.folders),
+  create: (data) => api.post('/folders', data).then((r) => r.data.folder),
+  update: (id, data) => api.patch(`/folders/${id}`, data).then((r) => r.data.folder),
+  remove: (id) => api.delete(`/folders/${id}`),
+};
+
+export const tagsApi = {
+  list: () => api.get('/tags').then((r) => r.data.tags),
+  create: (name) => api.post('/tags', { name }).then((r) => r.data.tag),
+  update: (id, name) => api.patch(`/tags/${id}`, { name }).then((r) => r.data.tag),
+  remove: (id) => api.delete(`/tags/${id}`),
+};

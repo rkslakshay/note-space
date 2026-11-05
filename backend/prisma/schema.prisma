@@ -1,0 +1,123 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String       @id @default(uuid())
+  name         String       @db.VarChar(80)
+  email        String       @unique @db.VarChar(255)
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  notes        Note[]
+  folders      Folder[]
+  tags         Tag[]
+  attachments  Attachment[]
+  noteVersions NoteVersion[]
+}
+
+model Folder {
+  id        String   @id @default(uuid())
+  name      String   @db.VarChar(60)
+  color     String   @default("amber") @db.VarChar(20)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes     Note[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model Note {
+  id          String       @id @default(uuid())
+  title       String       @default("") @db.VarChar(200)
+  content     String       @default("")
+  plainText   String       @default("")
+  revision    Int          @default(0)
+  isPinned    Boolean      @default(false)
+  isArchived  Boolean      @default(false)
+  deletedAt   DateTime?
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folderId    String?
+  folder      Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  tags        NoteTag[]
+  attachments Attachment[]
+  versions    NoteVersion[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Target of NoteVersion's composite foreign key (a version must belong to the note's owner).
+  @@unique([id, userId])
+  @@index([userId, deletedAt, isArchived, updatedAt])
+  @@index([folderId])
+}
+
+model Tag {
+  id        String    @id @default(uuid())
+  name      String    @db.VarChar(40)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes     NoteTag[]
+  createdAt DateTime  @default(now())
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model NoteTag {
+  noteId String
+  tagId  String
+  note   Note   @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([noteId, tagId])
+  @@index([tagId])
+}
+
+model Attachment {
+  id           String   @id @default(uuid())
+  noteId       String
+  note         Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storedName   String   @unique
+  originalName String   @db.VarChar(255)
+  mimeType     String   @db.VarChar(100)
+  size         Int
+  createdAt    DateTime @default(now())
+
+  @@index([noteId])
+  @@index([userId])
+}
+
+// JWT ids invalidated by logout; rows are purged once the token would have expired anyway.
+model RevokedToken {
+  jti       String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+// Earlier states of a note (title + Tiptap HTML). Removed with the note (permanent delete) or user;
+// kept while the note is in Trash. The composite FK guarantees version.userId == note.userId.
+model NoteVersion {
+  id        String   @id @default(uuid())
+  noteId    String
+  userId    String
+  note      Note     @relation(fields: [noteId, userId], references: [id, userId], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String   @default("") @db.VarChar(200)
+  content   String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([noteId, createdAt])
+  @@index([userId])
+}
