@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Archive, ChevronDown, ChevronsUpDown, FileText, Hash, Home, LogOut, Monitor, Moon, MoreHorizontal,
-  PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Sun, Trash2, X,
+  PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings, Sun, Trash2, X,
 } from 'lucide-react';
 import {
   FolderDot, IconButton, Logo, Menu, MenuItem, MenuLabel, MenuSeparator, Tooltip,
@@ -88,8 +88,9 @@ const THEMES = [
 ];
 
 function AccountMenu({ rail }) {
-  const { user, logout } = useAuth();
-  const { preference, setPreference } = useTheme();
+  const { user, logout, savePreferences } = useAuth();
+  const { preference } = useTheme();
+  const navigate = useNavigate();
   const initial = user?.name?.[0]?.toUpperCase();
   const avatar = (
     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-fg" aria-hidden="true">{initial}</span>
@@ -116,9 +117,10 @@ function AccountMenu({ rail }) {
       <MenuSeparator />
       <MenuLabel>Theme</MenuLabel>
       {THEMES.map(({ value, label, icon }) => (
-        <MenuItem key={value} icon={icon} checked={preference === value} onClick={() => setPreference(value)}>{label}</MenuItem>
+        <MenuItem key={value} icon={icon} checked={preference === value} onClick={() => savePreferences({ theme: value })}>{label}</MenuItem>
       ))}
       <MenuSeparator />
+      <MenuItem icon={Settings} onClick={() => navigate('/settings')}>Settings</MenuItem>
       <MenuItem icon={LogOut} onClick={logout}>Log out</MenuItem>
     </Menu>
   );

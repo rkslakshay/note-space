@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Hash, X } from 'lucide-react';
+import { Eye, EyeOff, Hash, X } from 'lucide-react';
+import { IconButton } from './Button';
 import { folderColor } from '../../utils/format';
 
 export function Logo({ to = '/', compact = false }) {
@@ -46,6 +48,37 @@ export function Field({ id, label, hint, error, children }) {
       {error ? <p id={`${id}-error`} className="mt-1.5 text-[13px] text-danger-text">{error}</p>
         : hint ? <p id={`${id}-hint`} className="mt-1.5 text-xs text-fg-3">{hint}</p> : null}
     </div>
+  );
+}
+
+// Password field with its own show/hide control.
+export function PasswordInput({ className = '', ...props }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <input {...props} type={visible ? 'text' : 'password'} className={`input !pr-10 ${className}`} />
+      <IconButton label={visible ? 'Hide password' : 'Show password'} icon={visible ? EyeOff : Eye} iconSize={15}
+        aria-pressed={visible} className="absolute right-1 top-1/2 !h-7 !w-7 -translate-y-1/2" onClick={() => setVisible((v) => !v)} />
+    </div>
+  );
+}
+
+// One-of-several choice shown as a segmented control. Real radio inputs underneath, so arrow keys
+// and screen readers work as they do for any radio group.
+export function Segmented({ name, label, options, value, onChange }) {
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-[13px] font-medium text-fg-2">{label}</legend>
+      <div className="inline-flex max-w-full rounded-control bg-surface-2 p-0.5">
+        {options.map(({ value: v, label: text, icon: Icon }) => (
+          <label key={v} className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-3 text-[13px] transition-[background-color,color,box-shadow] duration-100 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-accent-text ${value === v ? 'bg-surface font-medium text-fg shadow-xs' : 'text-fg-3 hover:text-fg'}`}>
+            <input type="radio" className="sr-only" name={name} value={v} checked={value === v} onChange={() => onChange(v)} />
+            {Icon && <Icon size={14} aria-hidden="true" />}
+            {text}
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

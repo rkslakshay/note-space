@@ -12,6 +12,11 @@ model User {
   name         String       @db.VarChar(80)
   email        String       @unique @db.VarChar(255)
   passwordHash String
+  // Bumped on password change: tokens signed with an older value stop working on every device.
+  tokenVersion Int          @default(0)
+  // Preferences; NULL means "never chosen", so the device's own setting stays in effect.
+  theme        String?      @db.VarChar(10)
+  notesView    String?      @db.VarChar(10)
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   notes        Note[]

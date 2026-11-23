@@ -11,20 +11,33 @@ import * as tags from '../controllers/tagsController.js';
 import * as attachments from '../controllers/attachmentsController.js';
 import { getDashboard } from '../controllers/dashboardController.js';
 import * as versions from '../controllers/versionsController.js';
+import * as account from '../controllers/accountController.js';
+import * as dataExport from '../controllers/exportController.js';
 
 const id = z.string().uuid('Invalid id');
 const email = z.string().trim().toLowerCase().email('Enter a valid email address').max(255);
 const FOLDER_COLORS = ['amber', 'rose', 'sky', 'emerald', 'violet', 'slate', 'orange', 'teal'];
 
+const name = z.string().trim().min(1, 'Name is required').max(80, 'Name must be at most 80 characters')
+  .refine((n) => !/\p{Cc}/u.test(n), 'Name contains invalid characters');
+// bcrypt only uses the first 72 bytes, so longer passwords would be silently truncated.
+const newPassword = z.string().min(8, 'Password must be at least 8 characters')
+  .refine((p) => Buffer.byteLength(p, 'utf8') <= 72, 'Password must be at most 72 bytes');
+const existingPassword = z.string().min(1, 'Password is required').max(128);
+
 const schemas = {
-  register: z.object({
-    name: z.string().trim().min(1, 'Name is required').max(80),
-    email,
-    // bcrypt only uses the first 72 bytes, so longer passwords would be silently truncated.
-    password: z.string().min(8, 'Password must be at least 8 characters')
-      .refine((p) => Buffer.byteLength(p, 'utf8') <= 72, 'Password must be at most 72 bytes'),
+  register: z.object({ name, email, password: newPassword }),
+  profile: z.object({ name }),
+  preferences: z.object({
+    theme: z.enum(['light', 'dark', 'system']).optional(),
+    notesView: z.enum(['grid', 'list']).optional(),
+  }).refine((p) => p.theme || p.notesView, 'No preferences given'),
+  changePassword: z.object({ currentPassword: existingPassword, newPassword }),
+  deleteAccount: z.object({
+    password: existingPassword,
+    confirmation: z.literal('DELETE', { error: 'Type DELETE to confirm' }),
   }),
-  login: z.object({ email, password: z.string().min(1, 'Password is required').max(128) }),
+  login: z.object({ email, password: existingPassword }),
   params: z.object({ id }),
   versionParams: z.object({ id, versionId: id }),
   versionRestore: z.object({ baseRevision: z.number({ error: 'baseRevision is required' }).int().min(0) }),
@@ -74,6 +87,15 @@ router.post('/auth/logout', auth.logout);
 router.use(requireAuth);
 router.get('/auth/me', auth.me);
 router.get('/dashboard', getDashboard);
+
+// Password checks are limited per account, so a stolen session can't be used to guess the password.
+const passwordAttempts = rateLimit({ key: (req) => req.userId });
+router.patch('/account/profile', validate(schemas.profile), account.updateProfile);
+router.patch('/account/preferences', validate(schemas.preferences), account.updatePreferences);
+router.post('/account/password', passwordAttempts, validate(schemas.changePassword), account.changePassword);
+router.delete('/account', passwordAttempts, validate(schemas.deleteAccount), account.deleteAccount);
+router.get('/account/export/summary', dataExport.exportSummary);
+router.get('/account/export', dataExport.exportLimit, dataExport.downloadExport);
 
 router.get('/notes', validate(schemas.noteQuery, 'query'), notes.listNotes);
 router.post('/notes', validate(schemas.noteCreate), notes.createNote);

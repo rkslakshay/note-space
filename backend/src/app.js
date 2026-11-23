@@ -24,6 +24,30 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Production access log: one JSON line per API request. The path carries only ids (query strings can
+// hold search terms and are left out); no bodies, cookies or user data are logged.
+if (config.isProd) {
+  app.use('/api', (req, res, next) => {
+    const start = Date.now();
+    res.on('close', () => {
+      console.log(JSON.stringify({
+        time: new Date().toISOString(), method: req.method, path: req.baseUrl + req.path, status: res.statusCode,
+        ms: Date.now() - start, ...(res.writableFinished ? {} : { aborted: true }),
+      }));
+    });
+    next();
+  });
+  // Behind a proxy without TRUST_PROXY every client shares the proxy's IP, and with it one rate limit.
+  let warned = config.trustProxy > 0;
+  app.use((req, _res, next) => {
+    if (!warned && req.headers['x-forwarded-for']) {
+      warned = true;
+      console.warn('X-Forwarded-For seen but TRUST_PROXY=0: all clients share one rate limit. Set TRUST_PROXY (see README).');
+    }
+    next();
+  });
+}
+
 // CSRF defence in depth (on top of SameSite=Lax cookies): browsers always send Origin on
 // cross-origin state-changing requests, so reject any that don't come from the app itself.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);

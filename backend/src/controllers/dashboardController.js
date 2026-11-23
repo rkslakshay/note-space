@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma.js';
-import { listSelect, toListItem } from '../services/noteService.js';
+import { listSelect, toListItems } from '../services/noteService.js';
 
 export async function getDashboard(req, res) {
   const userId = req.userId;
@@ -16,7 +16,7 @@ export async function getDashboard(req, res) {
   ]);
   res.json({
     stats: { notes, folders, tags, pinned: pinnedCount, archived, trash },
-    recent: recent.map(toListItem),
-    pinned: pinned.map(toListItem),
+    recent: await toListItems(recent),
+    pinned: await toListItems(pinned),
   });
 }

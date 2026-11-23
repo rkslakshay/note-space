@@ -1,7 +1,8 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { RotateCcw, WifiOff } from 'lucide-react';
 import { useAuth } from './context/AuthContext';
-import { PageLoader } from './components/ui';
+import { Button, EmptyState, PageLoader } from './components/ui';
 import AppLayout from './components/AppLayout';
 import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
@@ -9,19 +10,28 @@ import NotesPage from './pages/NotesPage';
 
 // The editor (Tiptap) is the heaviest part of the bundle; load it on demand.
 const NotePage = lazy(() => import('./pages/NotePage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 
 function RequireAuth({ children }) {
-  const { user, loading } = useAuth();
+  const { user, loading, bootError, checkSession } = useAuth();
   const location = useLocation();
   if (loading) return <PageLoader fullScreen />;
+  if (bootError) {
+    return (
+      <EmptyState icon={WifiOff} title="Can't reach NoteSpace" message="The server isn't responding. Your notes are safe; try again in a moment."
+        action={<Button icon={RotateCcw} onClick={checkSession}>Try again</Button>} />
+    );
+  }
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return children;
 }
 
 function GuestOnly({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <PageLoader fullScreen />;
-  return user ? <Navigate to="/" replace /> : children;
+  // Logging in lands here first, so this is what returns people to the page they were on.
+  return user ? <Navigate to={location.state?.from || '/'} replace /> : children;
 }
 
 export default function App() {
@@ -39,6 +49,7 @@ export default function App() {
         <Route path="search" element={<NotesPage kind="search" />} />
         <Route path="folders/:id" element={<NotesPage kind="folder" />} />
         <Route path="tags/:id" element={<NotesPage kind="tag" />} />
+        <Route path="settings" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

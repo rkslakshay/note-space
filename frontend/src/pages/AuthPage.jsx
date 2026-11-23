@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Moon, Sun } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Moon, Sun } from 'lucide-react';
 import {
-  Button, Field, IconButton, Logo, Notice,
+  Button, Field, IconButton, Logo, Notice, PasswordInput,
 } from '../components/ui';
 import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -21,11 +21,8 @@ export default function AuthPage({ mode }) {
   const isLogin = mode === 'login';
   const { login, register } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const navigate = useNavigate();
-  const location = useLocation();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [fieldErrors, setFieldErrors] = useState({});
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useDocumentTitle(isLogin ? 'Log in' : 'Create account');
@@ -57,7 +54,6 @@ export default function AuthPage({ mode }) {
     try {
       if (isLogin) await login(form.email, form.password);
       else await register(form.name, form.email, form.password);
-      navigate(location.state?.from || '/', { replace: true });
     } catch (err) {
       const message = errorMessage(err);
       if (err.response?.status === 409) setFieldErrors({ email: message });
@@ -108,12 +104,8 @@ export default function AuthPage({ mode }) {
             </Field>
             <Field id="password" label="Password" hint={!isLogin ? 'At least 8 characters' : undefined} error={fieldErrors.password}>
               {(props) => (
-                <div className="relative">
-                  <input {...props} className="input !h-10 !pr-10" type={showPassword ? 'text' : 'password'} autoComplete={isLogin ? 'current-password' : 'new-password'}
-                    value={form.password} onChange={set('password')} placeholder={isLogin ? 'Your password' : 'Create a password'} />
-                  <IconButton label={showPassword ? 'Hide password' : 'Show password'} icon={showPassword ? EyeOff : Eye} iconSize={15}
-                    aria-pressed={showPassword} className="absolute right-1 top-1/2 -translate-y-1/2" onClick={() => setShowPassword((v) => !v)} />
-                </div>
+                <PasswordInput {...props} className="!h-10" autoComplete={isLogin ? 'current-password' : 'new-password'}
+                  value={form.password} onChange={set('password')} placeholder={isLogin ? 'Your password' : 'Create a password'} />
               )}
             </Field>
             <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">

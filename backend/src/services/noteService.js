@@ -22,7 +22,7 @@ export function htmlToText(html = '') {
 }
 
 export const listSelect = {
-  id: true, title: true, plainText: true, isPinned: true, isArchived: true, deletedAt: true,
+  id: true, title: true, isPinned: true, isArchived: true, deletedAt: true,
   folderId: true, createdAt: true, updatedAt: true,
   folder: { select: { id: true, name: true, color: true } },
   tags: { select: { tag: { select: { id: true, name: true } } } },
@@ -35,14 +35,27 @@ export const detailInclude = {
   attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } },
 };
 
-export function toListItem(note) {
-  const { plainText, tags, _count, ...rest } = note;
+const EXCERPT_LENGTH = 240;
+
+function toListItem(note, excerpt) {
+  const { tags, _count, ...rest } = note;
   return {
     ...rest,
-    excerpt: plainText.slice(0, 240),
+    excerpt,
     tags: tags.map((t) => t.tag),
     attachmentCount: _count?.attachments ?? 0,
   };
+}
+
+// Lists fetch only the start of each note's text: loading whole notes just to cut them to 240
+// characters makes every list slow once notes get large. `notes` are already scoped to the user.
+export async function toListItems(notes) {
+  if (!notes.length) return [];
+  const rows = await prisma.$queryRaw`
+    SELECT "id", left("plainText", ${EXCERPT_LENGTH}::int) AS "excerpt" FROM "Note"
+    WHERE "id" = ANY(${notes.map((n) => n.id)}::text[])`;
+  const excerpts = new Map(rows.map((r) => [r.id, r.excerpt]));
+  return notes.map((n) => toListItem(n, excerpts.get(n.id) ?? ''));
 }
 
 export function toDetail(note) {
@@ -68,10 +81,19 @@ export async function assertTagsOwned(userId, tagIds) {
   if (count !== new Set(tagIds).size) throw new HttpError(400, 'One or more tags not found');
 }
 
+// Best-effort: the database is the source of truth, so a file that can't be removed is logged and
+// left for scripts/cleanup-orphan-files.mjs. Returns the names that could not be removed.
 export async function removeFiles(storedNames) {
-  await Promise.all(
-    storedNames.map((name) => fs.unlink(path.join(config.uploadDir, name)).catch(() => {})),
-  );
+  const failed = [];
+  await Promise.all(storedNames.map(async (name) => {
+    try {
+      await fs.unlink(path.join(config.uploadDir, path.basename(name)));
+    } catch (err) {
+      if (err.code !== 'ENOENT') failed.push(name);
+    }
+  }));
+  if (failed.length) console.error(`Could not remove ${failed.length} attachment file(s): ${failed.join(', ')}`);
+  return failed;
 }
 
 // Permanently delete notes and their files from disk.

@@ -13,6 +13,7 @@ import { notesApi, foldersApi, errorMessage } from '../api/client';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useNoteActions } from '../hooks/useNoteActions';
 import { useCreateNote } from '../hooks/useCreateNote';
+import { useAuth, useNotesView } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { groupByRecency } from '../utils/format';
@@ -26,10 +27,6 @@ function useDebounced(value, ms = 300) {
 const PAGE_SIZE = 60;
 const SORTS = { updated: 'Last modified', created: 'Date created', title: 'Title' };
 const NO_FILTER = { folderId: null, tagId: null };
-
-function readView() {
-  try { return localStorage.getItem('ns-view') === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
-}
 
 function ViewToggle({ value, onChange }) {
   const options = [{ v: 'grid', icon: LayoutGrid, label: 'Grid view' }, { v: 'list', icon: List, label: 'List view' }];
@@ -68,7 +65,8 @@ export default function NotesPage({ kind }) {
   const { createNote } = useCreateNote();
   const q = useDebounced(searchParams.get('q')?.trim() || '');
   const [sort, setSort] = useState('updated');
-  const [view, setView] = useState(readView);
+  const { savePreferences } = useAuth();
+  const view = useNotesView();
   const [filter, setFilter] = useState(NO_FILTER);
   const rawQuery = searchParams.get('q') || '';
   const [notes, setNotes] = useState(null);
@@ -202,10 +200,7 @@ export default function NotesPage({ kind }) {
     } catch (err) { toast(errorMessage(err), 'error'); }
   };
 
-  const changeView = (v) => {
-    setView(v);
-    try { localStorage.setItem('ns-view', v); } catch { /* ignore */ }
-  };
+  const changeView = (v) => savePreferences({ notesView: v });
   const newNoteData = { ...(kind === 'folder' ? { folderId: id } : {}), ...(kind === 'tag' ? { tagIds: [id] } : {}) };
 
   const crumbs = [

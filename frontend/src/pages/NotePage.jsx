@@ -12,7 +12,7 @@ import TopBar from '../components/TopBar';
 import { FolderPicker, TagChips, TagPicker } from '../components/NoteMeta';
 import HistoryDialog from '../components/HistoryDialog';
 import { notesApi, versionsApi, errorMessage } from '../api/client';
-import { useAutoSave } from '../hooks/useAutoSave';
+import { discardDraft, readDraft, useAutoSave } from '../hooks/useAutoSave';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useNoteActions } from '../hooks/useNoteActions';
 import { useUI } from '../context/UIContext';
@@ -52,6 +52,12 @@ function Editor({ initial, onReplaced }) {
   const onSaved = useCallback((saved) => setNote((n) => ({ ...n, updatedAt: saved.updatedAt })), []);
   const { status, error, schedule, flush, drain, getRevision, isClean } = useAutoSave(initial.id, initial.revision, onSaved);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // Edits left unsaved when a session ended. Only offered if the note hasn't changed since.
+  const [draft, setDraft] = useState(() => {
+    const saved = readDraft(initial.id);
+    if (saved && saved.revision !== initial.revision) { discardDraft(initial.id); return null; }
+    return saved;
+  });
   const noteRef = useRef(note);
   noteRef.current = note;
 
@@ -144,6 +150,20 @@ function Editor({ initial, onReplaced }) {
     }
   };
 
+  const dismissDraft = () => {
+    discardDraft(note.id);
+    setDraft(null);
+  };
+
+  const restoreDraft = async () => {
+    try {
+      const saved = await notesApi.update(note.id, { title: draft.title, content: draft.content, baseRevision: getRevision() });
+      dismissDraft();
+      toast('Your unsaved edits were restored');
+      onReplaced(saved);
+    } catch (err) { toast(errorMessage(err, 'Could not restore your edits'), 'error'); }
+  };
+
   const goBack = async () => {
     await flush();
     goBackOrNotes(navigate);
@@ -184,6 +204,14 @@ function Editor({ initial, onReplaced }) {
 
       {/* The writing canvas: one comfortable column, nothing else competing for attention. */}
       <div className="mx-auto w-full max-w-[704px] flex-1 px-5 pb-16 sm:px-6">
+        {draft && !inTrash && (
+          <Notice tone="warning" icon={History} className="mt-3" action={(
+            <>
+              <Button size="sm" onClick={restoreDraft}>Restore edits</Button>
+              <Button size="sm" variant="ghost" onClick={dismissDraft}>Discard</Button>
+            </>
+          )}>Some edits weren't saved before your session ended.</Notice>
+        )}
         {inTrash && (
           <Notice tone="danger" icon={Trash2} className="mt-3" action={(
             <>

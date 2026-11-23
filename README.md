@@ -36,7 +36,9 @@ The frontend has no environment variables: it always calls the API at the relati
 | `CLIENT_ORIGIN` | prod | Public URL of the app, e.g. `https://notes.example.com` (no path). Used for CORS and the CSRF `Origin` check. In production it is required and must be `https` (plain `http` is only accepted for `localhost`) |
 | `PORT` | no | HTTP port (default `4000`) |
 | `TRUST_PROXY` | no | Number of reverse proxies in front of the app (default `0`). Set `1` behind nginx/Caddy/a load balancer so rate limiting sees real client IPs. Leave `0` if clients connect directly, or clients could fake their IP |
-| `AUTH_RATE_LIMIT` | no | Login/register attempts per IP per 15 minutes (default `20`) |
+| `AUTH_RATE_LIMIT` | no | Login/register attempts per IP per 15 minutes, and password checks (change password, delete account) per user per 15 minutes (default `20`) |
+| `LOGIN_ACCOUNT_LIMIT` | no | Login attempts per account (email) per 15 minutes, from any number of IPs; a successful login resets it (default `10`) |
+| `EXPORT_RATE_LIMIT` | no | Data exports per user per hour (default `10`) |
 | `UPLOAD_QUOTA_MB` | no | Attachment storage per user (default `500`) |
 | `VERSION_RETENTION` | no | Versions kept per note; older ones are deleted when a new one is saved (default `50`) |
 | `VERSION_INTERVAL_MINUTES` | no | During continuous editing, at most one automatic version per this many minutes (default `10`; `0` = every content change) |
@@ -59,7 +61,7 @@ git clone <repo> notespace && cd notespace
 
 # Frontend: build static files (dev tooling is only needed for this step)
 cd frontend
-npm ci
+npm ci                          # NODE_ENV must not be "production" here: that skips Vite and the build fails
 npm run build                   # → frontend/dist
 
 # Backend: runtime dependencies only (Prisma CLI is a runtime dependency, needed for migrations)
@@ -126,6 +128,8 @@ server {
   server_name notes.example.com;
   # ssl_certificate / ssl_certificate_key ...
   client_max_body_size 12m;          # uploads are limited to 10 MB by the app
+  gzip on;                           # the app doesn't compress responses itself
+  gzip_types text/css application/javascript application/json image/svg+xml;
 
   location / {
     proxy_pass http://127.0.0.1:4000;
@@ -133,10 +137,20 @@ server {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
   }
+
+  # Data exports are long streaming downloads: don't buffer them or time them out.
+  location = /api/account/export {
+    proxy_pass http://127.0.0.1:4000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
 }
 ```
 
-With exactly one proxy in front, set `TRUST_PROXY=1`. Caddy (`reverse_proxy 127.0.0.1:4000`) works the same way.
+With exactly one proxy in front, set `TRUST_PROXY=1`; the server logs a warning if it sees forwarded requests without it. Caddy (`encode gzip` and `reverse_proxy 127.0.0.1:4000`) works the same way.
 
 ### What the production server does
 
@@ -144,6 +158,22 @@ With exactly one proxy in front, set `TRUST_PROXY=1`. Caddy (`reverse_proxy 127.
 - Unknown non-API paths return `index.html` (client-side routing); unknown `/api` paths return JSON errors.
 - Pages get a Content-Security-Policy (no inline or third-party scripts; Google Fonts allowed), plus `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy` and HSTS (when `CLIENT_ORIGIN` is https).
 - The session cookie is `HttpOnly`, `SameSite=Lax` and, in production, `Secure`.
+- Each API request writes one JSON line to stdout (time, method, path, status, duration; never query strings, bodies or cookies), and errors go to stderr. Collect them with your process manager (`journalctl -u notespace`). When the database is down, API requests answer `503` and `/api/health` reports it.
+
+### Release checklist
+
+NoteSpace has not been deployed anywhere by this repository's tooling; these are the steps to do it.
+
+1. Provision: a Linux host or PaaS with Node 20.19+ or 22.12+ (developed on Node 24), PostgreSQL (developed on 18; `pg_dump` must be at least the server's major version), a persistent disk for `UPLOAD_DIR` and a domain with TLS.
+2. Create the database user and database, and `backend/.env` as in step 2 (generate a new `JWT_SECRET`).
+3. Build and install (step 1), then `npx prisma migrate deploy` and `npx prisma migrate status`.
+4. Start under systemd or similar (step 4), and put the proxy in front (step 5).
+5. Verify: `https://your-domain/api/health` returns `{"ok":true}`; register, create a note, upload an image, export, and confirm the session cookie is `Secure`.
+6. Schedule `npm run backup` (database and attachments), copy backups off the host, and do one test restore into a scratch database.
+7. Add an uptime check on `/api/health` and decide how long logs and backups are kept.
+8. Register your own account, then consider whether open registration is what you want: there is no invitation system.
+
+On every later release: back up, deploy the code, `npx prisma migrate deploy`, restart, check `/api/health`.
 
 ## Database
 
@@ -155,7 +185,7 @@ npx prisma migrate dev          # development only: create a migration after edi
 npx prisma studio               # browse data (development)
 ```
 
-Migrations live in `backend/prisma/migrations` and must be committed. Expired revoked-token rows are purged automatically every 6 hours.
+Migrations live in `backend/prisma/migrations` and must be committed. Back up before applying one. Expired revoked-token rows are purged automatically every 6 hours.
 
 ### Removing test accounts
 
@@ -217,19 +247,23 @@ PORT=4100 TRUST_PROXY=1 AUTH_RATE_LIMIT=3 UPLOAD_QUOTA_MB=0.02 npm start  # term
 PORT=4200 AUTH_RATE_LIMIT=1000 VERSION_INTERVAL_MINUTES=0 VERSION_RETENTION=5 npm start  # terminal 3 (version tests)
 npm test                                                                  # terminal 4
 npm run test:versions
+npm run test:account                                                      # starts its own servers (ports 4410-4413); needs Node 22+ and no server on those ports
 ```
 
 - `tests/api.test.mjs` – features and cross-user isolation.
 - `tests/security.test.mjs` – JWT tampering, token revocation, CSRF, injection, IDOR on every resource, upload validation, quotas, rate limits, concurrency, pagination.
 - `tests/versions.test.mjs` – version history: snapshots, duplicates, interval, listing, isolation, auth, validation, restore, concurrency races, retention, Trash and permanent deletion.
+- `tests/account.test.mjs` – profile, password change, session invalidation, preferences, export (contents, integrity, isolation, safe file names, secrets, limits), account deletion (cascade, file cleanup, other users, simultaneous uploads), orphan cleanup, database failure. It uses a temporary upload folder, and deletes most of the accounts it creates.
 - `tests/production.test.mjs` – production server behaviour (static serving, caching, CSP, Secure cookie, CORS, startup validation). Start a server with `NODE_ENV=production CLIENT_ORIGIN=http://localhost:4300 PORT=4300` after building the frontend, then run `API_URL=http://localhost:4300/api CLIENT_ORIGIN=http://localhost:4300 npm run test:production`.
 
 ## Features
 
 - **Auth** – register, log in, log out; bcrypt (cost 12) password hashing; HS256 JWT in an httpOnly, SameSite=Lax cookie, revoked server-side on logout; rate-limited auth endpoints; protected routes on client and server.
+- **Settings** – display name; change password (signs out other devices); theme and default notes display, saved to the account; data export; account deletion.
+- **Data export** – one ZIP with everything you own (see below).
 - **Dashboard** – greeting, note/folder/pinned/tag counts, pinned and recently modified notes, quick create, search.
 - **Editor** – Tiptap with bold, italic, underline, strikethrough, inline code, H1–H3, bullet/numbered lists, checklists, quotes, dividers, links and images (toolbar, paste or drag-and-drop). Formatting is stored as HTML and restored exactly.
-- **Auto-save** – 800 ms debounce, *Saving… / Saved / Save failed* status, automatic retry. Requests are serialized (only one in flight; newer edits are queued) and each save carries a revision number the server checks, so an older request can never overwrite newer text. Pending edits are flushed when you leave the page, close the tab or log out.
+- **Auto-save** – 800 ms debounce, *Saving… / Saved / Save failed* status, automatic retry. Requests are serialized (only one in flight; newer edits are queued) and each save carries a revision number the server checks, so an older request can never overwrite newer text. Pending edits are flushed when you leave the page, close the tab or log out. If the session ends with edits unsaved, they are kept in that browser tab and offered for restoring after you log back in.
 - **Organisation** – folders (create, rename, recolor, delete; notes are kept as unfiled), multi-tag notes with inline tag creation, pin/unpin, archive/unarchive, move between folders.
 - **Lists** – grid or list view, grouped by recency, filter by folder and tag, sort; loads more as you scroll (60 at a time, with a *Load more* fallback). Right-click a note for its actions.
 - **Search** – case-insensitive, literal (`%` and `_` are not wildcards) across titles, note text and tag names (`Ctrl/Cmd + K` opens the command palette; the search page has the full results).
@@ -255,6 +289,24 @@ npm run test:versions
 3. replaces the title and content and bumps the revision.
 
 Every title/content write (auto-save and restore) takes the same row lock and revision check, so concurrent saves and restores can never both apply. A database foreign key on `(noteId, userId)` guarantees a version always belongs to its note's owner.
+
+## Data export
+
+*Settings → Your data* downloads `notespace-export-<date>.zip`:
+
+```
+notespace-export/
+  manifest.json     # format version, account, counts, attachments that couldn't be included
+  notes.json        # all notes, including archived and Trash: HTML content, folderId, tagIds, timestamps, attachments
+  folders.json
+  tags.json
+  versions.json     # version history; noteId links each version to its note
+  attachments/      # original files, named <attachment id>-<safe name>; notes.json gives each file's path
+```
+
+The archive is streamed: notes are read in pages and files one at a time, so memory use stays bounded (a 450 MB export added about 160 MB to the server's memory). Each query selects its fields explicitly and is scoped to the signed-in user, so hashes, tokens and internal file names can't be included. If an export fails midway the connection is cut, and the result is visibly not a valid ZIP.
+
+Limits: one export at a time per user, three at a time per server, `EXPORT_RATE_LIMIT` per hour, and about 3 GB or 60,000 attachments per archive (the ZIP writer doesn't use ZIP64); larger accounts get a clear refusal instead of a broken file. There is no import yet. Notes edited while an export runs may or may not include the edit.
 
 ## Design system
 
@@ -282,7 +334,10 @@ Before/after screenshots are in `docs/ui/` (`saas-before`, `saas-after` for the 
 
 - User identity comes only from the verified JWT; every query is scoped by `userId`, and any folder/tag IDs sent by the client are verified to belong to the user.
 - Request bodies, params and queries are validated with zod (unknown fields are stripped); errors use a consistent `{ error, details? }` JSON shape and never expose internal messages.
-- CSRF: SameSite=Lax cookie plus an `Origin` check on every non-GET request.
+- CSRF: SameSite=Lax cookie plus an `Origin` check on every non-GET request; the export (a GET) also refuses cross-site navigations through `Sec-Fetch-Site`.
+- Sessions: a token stops working when it is logged out (its id is revoked), when the password changes (per-user `tokenVersion`, which signs out every device) or when the account is deleted.
+- Account changes: changing the password or deleting the account needs the current password, and those checks are rate limited per account. Email addresses can't be changed.
+- Account deletion runs in one transaction with the user row locked, so a simultaneous upload can't leave anything behind. Files are removed after the commit; if that fails or the server stops first, they are logged and `npm run cleanup:orphan-files` finds them (dry run unless `--confirm`). Deleted data remains in existing backups until those expire.
 - Note HTML is rendered only through the Tiptap schema, which drops scripts, event handlers, iframes, styles and `javascript:` links; image sources are limited to attachment URLs, http(s) and raster `data:` images. The API stores note HTML as written, so any other client that renders it must sanitize it.
 - Attachments are served with `nosniff`, the stored MIME type and `Cache-Control: private, no-cache` (revalidated on every use, so access is always re-checked). SVG/HTML uploads are rejected.
 
@@ -295,12 +350,12 @@ backend/
   src/
     index.js, app.js, config.js
     routes/index.js           # all REST routes + validation schemas
-    controllers/              # auth, notes, folders, tags, attachments, dashboard
+    controllers/              # auth, account, export, notes, versions, folders, tags, attachments, dashboard
     services/noteService.js   # ownership checks, search text, purge helpers
     middleware/               # auth, validate, upload, rateLimit, error
-    lib/                      # prisma client, HttpError
-  scripts/                    # backup, restore, cleanup-test-data
-  tests/                      # api, security, production suites
+    lib/                      # prisma client, HttpError, streaming ZIP writer
+  scripts/                    # backup, restore, cleanup-test-data, cleanup-orphan-files
+  tests/                      # api, security, versions, account, production suites
   uploads/                    # stored attachments (git-ignored)
 frontend/
   public/                     # favicon, theme-init.js
@@ -310,7 +365,7 @@ frontend/
     hooks/                    # useAutoSave, useNoteActions, useCreateNote
     components/ui/            # shared UI kit: Button, IconButton, Tooltip, Menu, Modal, Field, feedback states
     components/               # AppLayout, Sidebar, TopBar, CommandPalette, NoteCard, HistoryDialog, dialogs, editor/
-    pages/                    # AuthPage, Dashboard, NotesPage, NotePage
+    pages/                    # AuthPage, Dashboard, NotesPage, NotePage, SettingsPage
 ```
 
 ## REST API
@@ -321,7 +376,13 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 | --- | --- | --- |
 | GET | `/health` | Liveness + database check |
 | POST | `/auth/register`, `/auth/login`, `/auth/logout` | Session |
-| GET | `/auth/me` | Current user |
+| GET | `/auth/me` | Current user, including `preferences` |
+| PATCH | `/account/profile` | Change display name (`{ name }`) |
+| PATCH | `/account/preferences` | Save `{ theme?, notesView? }` |
+| POST | `/account/password` | Change password (`{ currentPassword, newPassword }`); signs out other sessions and sets a new cookie |
+| GET | `/account/export/summary` | Counts and estimated size; 409/413/429 if an export can't start |
+| GET | `/account/export` | Download the ZIP |
+| DELETE | `/account` | Delete the account (`{ password, confirmation: "DELETE" }`) |
 | GET | `/dashboard` | Stats, pinned and recent notes |
 | GET | `/notes?view=all\|pinned\|archived\|trash&folderId=&tagId=&q=&sort=&limit=&offset=` | List/search (returns `{ notes, hasMore }`) |
 | POST | `/notes` | Create |
@@ -344,10 +405,13 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 - Single-instance design: the login rate limiter is in memory and attachments are on local disk. To run several app instances, move rate limiting to a shared store (e.g. Redis) and attachments to shared/object storage.
 - The app and API must share one origin (the frontend calls `/api` relatively); hosting them on different domains is not supported.
 - No real-time multi-tab sync: if the same note is edited in two tabs, the second tab's save is rejected with a conflict and asks you to reload, instead of merging the edits.
-- No password reset, email verification or "log out everywhere".
-- If the session expires while a note has unsaved edits, those edits are lost when the app returns to the login page.
+- No password reset or email verification, because there is no email delivery. **A forgotten password can't be recovered by the user**; an administrator would have to set a new hash in the database. Adding it needs an email service, single-use expiring reset tokens and a verified email address, and should come before opening the app to the public. Email addresses can't be changed for the same reason.
+- No "log out everywhere" button; changing the password does it.
+- Login attempts are limited per IP and per account. The per-account limit means someone who knows an email can keep its owner from logging in for up to 15 minutes at a time; existing sessions keep working. There is no general API rate limit.
+- Unsaved edits rescued after a session ends live in that browser tab only, and are offered only if the note hasn't changed since.
+- Style CSP allows `'unsafe-inline'` (needed for positioned menus and the editor), and fonts come from Google Fonts; offline users get fallback fonts.
 - Deleting an attachment that is embedded in a note leaves a broken image in that note.
 - The upload quota is checked before writing, so several simultaneous uploads can exceed it by up to 10 MB each.
 - Search uses `ILIKE` with indexes on the per-user filters only; for very large accounts add a `pg_trgm` GIN index on `title`/`plainText`.
 - Backups have no built-in retention or encryption; prune and encrypt them with your own tooling.
-- `npm audit` reports a `deepmerge-ts` advisory inside Prisma's CLI config loader (only reads local config files, not request data); fixing it requires a major Prisma upgrade.
+- `npm audit` reports a `deepmerge-ts` advisory inside Prisma's CLI config loader (only reads local config files, not request data); it can be fixed without a major Prisma upgrade by adding the npm override `"deepmerge-ts": "^8.0.0"`, which in a trial cleared the audit with `prisma generate` and `migrate status` still working.

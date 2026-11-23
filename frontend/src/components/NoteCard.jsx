@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive, ArchiveRestore, FolderInput, FolderMinus, MoreHorizontal, Paperclip, Pin, PinOff, RotateCcw, Trash2,
@@ -109,7 +110,7 @@ const Tags = ({ tags, max = 3 }) => (tags?.length ? (
 
 const PinMark = ({ size }) => <Pin size={size} className="shrink-0 fill-current text-accent-text" aria-label="Pinned" />;
 
-export default function NoteCard({ note, actions, view, query }) {
+const NoteCard = memo(function NoteCard({ note, actions, view, query }) {
   const title = note.title || 'Untitled';
   const ctx = useContextMenu();
   const isLast = lastOpenedId() === note.id;
@@ -145,10 +146,10 @@ export default function NoteCard({ note, actions, view, query }) {
       )}
     </article>
   );
-}
+});
 
 // One line of a list: built to stay scannable with hundreds of notes.
-export function NoteRow({ note, actions, view, query, compact = false }) {
+export const NoteRow = memo(function NoteRow({ note, actions, view, query, compact = false }) {
   const title = note.title || 'Untitled';
   const ctx = useContextMenu();
   const isLast = lastOpenedId() === note.id;
@@ -178,7 +179,7 @@ export function NoteRow({ note, actions, view, query, compact = false }) {
       )}
     </article>
   );
-}
+});
 
 export function NoteGrid({ notes, actions, view, query }) {
   return (
@@ -195,3 +196,5 @@ export function NoteList({ notes, actions, view, query, compact = false }) {
     </div>
   );
 }
+
+export default NoteCard;

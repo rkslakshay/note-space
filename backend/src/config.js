@@ -49,6 +49,8 @@ export const config = {
   // Number of reverse proxies in front of the API (needed for correct client IPs in rate limiting).
   trustProxy: num('TRUST_PROXY', 0),
   authRateLimit: num('AUTH_RATE_LIMIT', 20, { min: 1 }), // attempts per IP per 15 minutes
+  loginAccountLimit: num('LOGIN_ACCOUNT_LIMIT', 10, { min: 1 }), // login attempts per email per 15 minutes
+  exportRateLimit: num('EXPORT_RATE_LIMIT', 10, { min: 1 }), // data exports per user per hour
   uploadDir: resolveDir(env.UPLOAD_DIR, path.join(root, 'uploads')),
   maxUploadBytes: 10 * 1024 * 1024,
   uploadQuotaBytes: num('UPLOAD_QUOTA_MB', 500) * 1024 * 1024,

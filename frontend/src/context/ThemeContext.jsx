@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 const ThemeContext = createContext(null);
 const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -36,7 +36,7 @@ export function ThemeProvider({ children }) {
     } catch { /* storage unavailable */ }
   }, [preference]);
 
-  const toggleTheme = () => setPreference(theme === 'dark' ? 'light' : 'dark');
+  const toggleTheme = useCallback(() => setPreference(theme === 'dark' ? 'light' : 'dark'), [theme]);
 
   return (
     <ThemeContext.Provider value={{ theme, preference, setPreference, toggleTheme }}>

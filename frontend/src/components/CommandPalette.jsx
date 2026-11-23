@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Archive, CheckSquare, CornerDownLeft, FilePlus2, FileText, Folder, Hash, Home, Moon, Pin, Search, Sun, Trash2,
+  Archive, CheckSquare, CornerDownLeft, FilePlus2, FileText, Folder, Hash, Home, Moon, Pin, Search, Settings, Sun, Trash2,
 } from 'lucide-react';
 import { FolderDot, Highlight, Modal, Spinner } from './ui';
 import { notesApi, errorMessage } from '../api/client';
 import { useCreateNote, EMPTY_CHECKLIST } from '../hooks/useCreateNote';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { timeAgo } from '../utils/format';
@@ -32,7 +33,8 @@ function Row({ id, active, icon: Icon, leading, title, hint, query, onSelect, on
 export default function CommandPalette({ open, onClose }) {
   const navigate = useNavigate();
   const { folders, tags } = useWorkspace();
-  const { theme, toggleTheme } = useTheme();
+  const { theme } = useTheme();
+  const { savePreferences } = useAuth();
   const { createNote } = useCreateNote();
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -71,7 +73,8 @@ export default function CommandPalette({ open, onClose }) {
     const actions = [
       { key: 'new', icon: FilePlus2, title: 'New note', run: () => { onClose(); createNote(); } },
       { key: 'check', icon: CheckSquare, title: 'New checklist', run: () => { onClose(); createNote({ content: EMPTY_CHECKLIST }); } },
-      { key: 'theme', icon: theme === 'dark' ? Sun : Moon, title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', run: () => { toggleTheme(); onClose(); } },
+      { key: 'theme', icon: theme === 'dark' ? Sun : Moon, title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', run: () => { savePreferences({ theme: theme === 'dark' ? 'light' : 'dark' }); onClose(); } },
+      { key: 'settings', icon: Settings, title: 'Settings', run: go('/settings') },
     ].filter((a) => match(a.title));
     const places = [
       { key: 'home', icon: Home, title: 'Home', run: go('/') },

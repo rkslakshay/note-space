@@ -6,12 +6,19 @@ export function notFoundHandler(_req, _res, next) {
   next(new HttpError(404, 'Route not found'));
 }
 
+// Can't reach the server, timed out, connection closed, connection pool exhausted.
+const DB_UNAVAILABLE = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
+
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, _req, res, _next) {
   let status = err.status || 500;
   let message = err.message || 'Something went wrong';
 
-  if (err instanceof multer.MulterError) {
+  if (err instanceof Prisma.PrismaClientInitializationError || DB_UNAVAILABLE.has(err.code)) {
+    // Database down or unreachable: temporary, and clients may retry. Details stay in the log.
+    status = 503; message = 'The service is temporarily unavailable, please try again';
+    console.error(`Database unavailable${err.code ? ` (${err.code})` : ''}: ${err.message}`);
+  } else if (err instanceof multer.MulterError) {
     status = 400;
     message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large (max 10 MB)' : err.message;
   } else if (Array.isArray(err.storageErrors)) {
@@ -27,7 +34,7 @@ export function errorHandler(err, _req, res, _next) {
     // Transaction couldn't start or timed out (e.g. waiting on a locked note): nothing was written.
     else if (err.code === 'P2028') { status = 503; message = 'The server is busy, please try again'; }
     else {
-      status = 400; message = 'Database request failed';
+      status = 500; message = 'Internal server error';
       console.error(`Unmapped database error ${err.code}:`, err.message);
     }
   } else if (err.type === 'entity.parse.failed') {

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { notesApi, errorMessage } from '../api/client';
 import { useUI } from '../context/UIContext';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -21,32 +21,35 @@ export function useNoteActions(onDone) {
     }
   }, [onDone, refresh, toast]);
 
-  const togglePin = (note) =>
-    run(() => notesApi.update(note.id, { isPinned: !note.isPinned }), note.isPinned ? 'Unpinned' : 'Pinned', note, 'pin');
+  // Stable between renders, so memoised note cards only re-render when their own note changes.
+  return useMemo(() => {
+    const togglePin = (note) =>
+      run(() => notesApi.update(note.id, { isPinned: !note.isPinned }), note.isPinned ? 'Unpinned' : 'Pinned', note, 'pin');
 
-  const toggleArchive = (note) =>
-    run(() => notesApi.update(note.id, { isArchived: !note.isArchived }),
-      note.isArchived ? 'Moved back to notes' : 'Note archived', note, 'archive',
-      note.isArchived ? undefined : { label: 'Undo', onClick: () => run(() => notesApi.update(note.id, { isArchived: false }), 'Restored', note, 'archive') });
+    const toggleArchive = (note) =>
+      run(() => notesApi.update(note.id, { isArchived: !note.isArchived }),
+        note.isArchived ? 'Moved back to notes' : 'Note archived', note, 'archive',
+        note.isArchived ? undefined : { label: 'Undo', onClick: () => run(() => notesApi.update(note.id, { isArchived: false }), 'Restored', note, 'archive') });
 
-  const trash = (note) =>
-    run(() => notesApi.trash(note.id).then(() => null), 'Moved to Trash', note, 'trash',
-      { label: 'Undo', onClick: () => run(() => notesApi.restore(note.id).then(() => null), 'Note restored', note, 'restore') });
+    const trash = (note) =>
+      run(() => notesApi.trash(note.id).then(() => null), 'Moved to Trash', note, 'trash',
+        { label: 'Undo', onClick: () => run(() => notesApi.restore(note.id).then(() => null), 'Note restored', note, 'restore') });
 
-  const restore = (note) => run(() => notesApi.restore(note.id).then(() => null), 'Note restored', note, 'restore');
+    const restore = (note) => run(() => notesApi.restore(note.id).then(() => null), 'Note restored', note, 'restore');
 
-  const destroy = async (note) => {
-    const ok = await confirm({
-      title: 'Delete forever?',
-      message: `"${note.title || 'Untitled'}" and its attachments will be permanently deleted. This can't be undone.`,
-      confirmText: 'Delete forever',
-      danger: true,
-    });
-    return ok && run(() => notesApi.destroy(note.id).then(() => null), 'Note permanently deleted', note, 'destroy');
-  };
+    const destroy = async (note) => {
+      const ok = await confirm({
+        title: 'Delete forever?',
+        message: `"${note.title || 'Untitled'}" and its attachments will be permanently deleted. This can't be undone.`,
+        confirmText: 'Delete forever',
+        danger: true,
+      });
+      return ok && run(() => notesApi.destroy(note.id).then(() => null), 'Note permanently deleted', note, 'destroy');
+    };
 
-  const moveToFolder = (note, folderId, folderName) =>
-    run(() => notesApi.update(note.id, { folderId }), folderId ? `Moved to ${folderName}` : 'Removed from folder', note, 'move');
+    const moveToFolder = (note, folderId, folderName) =>
+      run(() => notesApi.update(note.id, { folderId }), folderId ? `Moved to ${folderName}` : 'Removed from folder', note, 'move');
 
-  return { togglePin, toggleArchive, trash, restore, destroy, moveToFolder };
+    return { togglePin, toggleArchive, trash, restore, destroy, moveToFolder };
+  }, [run, confirm]);
 }

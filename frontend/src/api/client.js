@@ -15,9 +15,22 @@ api.interceptors.response.use(
 );
 
 export const errorMessage = (err, fallback = 'Something went wrong') =>
-  err?.response?.data?.error || (err?.request && !err.response ? 'Cannot reach the server' : err?.message) || fallback;
+  // A response without our JSON error comes from a proxy or crash: its status text means nothing to users.
+  err?.response?.data?.error || (err?.response ? fallback : err?.request ? 'Cannot reach the server' : fallback);
 
 export const attachmentUrl = (id, download = false) => `/api/attachments/${id}/file${download ? '?download=1' : ''}`;
+
+// The server's per-field detail for a validation failure, if any: { field, message }.
+export const fieldError = (err) => err?.response?.data?.details?.[0];
+
+export const accountApi = {
+  updateProfile: (data) => api.patch('/account/profile', data).then((r) => r.data.user),
+  updatePreferences: (data) => api.patch('/account/preferences', data).then((r) => r.data.user),
+  changePassword: (data) => api.post('/account/password', data),
+  deleteAccount: (data) => api.delete('/account', { data }),
+  exportSummary: () => api.get('/account/export/summary').then((r) => r.data.summary),
+  exportUrl: '/api/account/export',
+};
 
 export const notesApi = {
   list: (params) => api.get('/notes', { params }).then((r) => r.data), // { notes, hasMore }

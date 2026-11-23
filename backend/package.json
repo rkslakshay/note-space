@@ -14,7 +14,9 @@
     "restore": "node scripts/restore.mjs",
     "cleanup:test-data": "node scripts/cleanup-test-data.mjs",
     "test:production": "node tests/production.test.mjs",
-    "test:versions": "node tests/versions.test.mjs"
+    "test:versions": "node tests/versions.test.mjs",
+    "test:account": "node tests/account.test.mjs",
+    "cleanup:orphan-files": "node scripts/cleanup-orphan-files.mjs"
   },
   "keywords": [],
   "author": "",

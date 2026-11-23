@@ -2,7 +2,7 @@ import { prisma } from '../lib/prisma.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import {
   assertFolderOwned, assertTagsOwned, detailInclude, getOwnedNote, htmlToText,
-  listSelect, purgeNotes, toDetail, toListItem,
+  listSelect, purgeNotes, toDetail, toListItems,
 } from '../services/noteService.js';
 import { assertRevision, lockNote, snapshotIfMeaningful } from '../services/versionService.js';
 
@@ -39,7 +39,7 @@ export async function listNotes(req, res) {
 
   // Fetch one extra row to know whether another page exists.
   const rows = await prisma.note.findMany({ where, orderBy, select: listSelect, skip: offset, take: limit + 1 });
-  res.json({ notes: rows.slice(0, limit).map(toListItem), hasMore: rows.length > limit });
+  res.json({ notes: await toListItems(rows.slice(0, limit)), hasMore: rows.length > limit });
 }
 
 export async function getNote(req, res) {

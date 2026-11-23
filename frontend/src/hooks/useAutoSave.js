@@ -11,6 +11,24 @@ export async function flushPendingSaves() {
   await Promise.all([...activeSavers].map((drain) => drain()));
 }
 
+// If the session ends while edits are unsaved (expired, or the password was changed elsewhere), they
+// are kept in this tab until the user is back, then offered for restoring. See NotePage.
+const draftKey = (noteId) => `ns-draft-${noteId}`;
+
+export function readDraft(noteId) {
+  try { return JSON.parse(sessionStorage.getItem(draftKey(noteId))); } catch { return null; }
+}
+
+export function discardDraft(noteId) {
+  try { sessionStorage.removeItem(draftKey(noteId)); } catch { /* storage unavailable */ }
+}
+
+export function clearDrafts() {
+  try {
+    Object.keys(sessionStorage).filter((k) => k.startsWith('ns-draft-')).forEach((k) => sessionStorage.removeItem(k));
+  } catch { /* storage unavailable */ }
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Network failures, timeouts, rate limits and server errors are worth retrying; other 4xx are not.
 const isRetryable = (err) => {
@@ -73,7 +91,12 @@ export function useAutoSave(noteId, initialRevision, onSaved) {
       // Keep the failed edit unless something newer has been queued since.
       pending.current = pending.current || payload;
       setError(errorMessage(err, 'Save failed'));
-      if (err.response?.status === 409) {
+      if (err.response?.status === 401) {
+        try {
+          sessionStorage.setItem(draftKey(noteId), JSON.stringify({ ...pending.current, revision: revision.current }));
+        } catch { /* too large or unavailable */ }
+        setStatus('error');
+      } else if (err.response?.status === 409) {
         conflict.current = true;
         setStatus('conflict');
       } else {

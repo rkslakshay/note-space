@@ -7,8 +7,8 @@ import { HttpError } from '../lib/httpError.js';
 export const COOKIE_NAME = 'ns_token';
 const ALGORITHM = 'HS256';
 
-export function signToken(userId) {
-  return jwt.sign({ sub: userId }, config.jwtSecret, {
+export function signToken(userId, tokenVersion = 0) {
+  return jwt.sign({ sub: userId, ver: tokenVersion }, config.jwtSecret, {
     algorithm: ALGORITHM, expiresIn: config.jwtExpiresIn, jwtid: crypto.randomUUID(),
   });
 }
@@ -42,8 +42,16 @@ export async function requireAuth(req, _res, next) {
   if (!token) return next(new HttpError(401, 'Authentication required'));
   const payload = verifyToken(token);
   if (!payload) return next(new HttpError(401, 'Session expired, please log in again'));
-  const revoked = await prisma.revokedToken.findUnique({ where: { jti: payload.jti }, select: { jti: true } });
-  if (revoked) return next(new HttpError(401, 'Session expired, please log in again'));
+  // A token dies when it was logged out (jti), its password was changed (ver) or its account was deleted.
+  // Tokens issued before `ver` existed count as version 0.
+  const [revoked, user] = await Promise.all([
+    prisma.revokedToken.findUnique({ where: { jti: payload.jti }, select: { jti: true } }),
+    prisma.user.findUnique({ where: { id: payload.sub }, select: { tokenVersion: true } }),
+  ]);
+  if (revoked || !user || (payload.ver ?? 0) !== user.tokenVersion) {
+    return next(new HttpError(401, 'Session expired, please log in again'));
+  }
   req.userId = payload.sub;
+  req.token = payload;
   next();
 }
