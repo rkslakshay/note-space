@@ -8,6 +8,7 @@ import routes from './routes/index.js';
 import { HttpError } from './lib/httpError.js';
 import { prisma } from './lib/prisma.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
+import { storage } from './storage/index.js';
 
 export const app = express();
 
@@ -80,7 +81,9 @@ if (indexHtml && fs.existsSync(indexHtml)) {
   // Note images may come from https URLs; everything else (scripts, API calls) is same-origin only.
   const csp = [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: https:", "connect-src 'self'",
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: https:",
+    // Browsers upload attachments straight to the storage service when there is one.
+    `connect-src 'self'${storage.publicOrigin ? ` ${storage.publicOrigin}` : ''}`,
     "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
   ].join('; ');
   app.use((req, res, next) => {

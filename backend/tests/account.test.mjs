@@ -23,14 +23,16 @@ function start(port, env, args = ['src/index.js']) {
     env: { ...process.env, PORT: String(port), UPLOAD_DIR: uploadDir, SERVE_FRONTEND: 'false', NODE_ENV: 'development', ...env },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
-  child.stderr.on('data', () => {});
+  child.log = '';
+  child.stderr.on('data', (d) => { child.log += d; });
+  child.port = port;
   servers.push(child);
 }
 async function waitFor(port) {
   for (let i = 0; i < 100; i++) {
     try { await fetch(`http://localhost:${port}/api/health`); return; } catch { await new Promise((r) => setTimeout(r, 150)); }
   }
-  throw new Error(`server on ${port} did not start`);
+  throw new Error(`server on ${port} did not start: ${servers.find((c) => c.port === port)?.log.slice(-600)}`);
 }
 const BASE = 'http://localhost:4410/api';
 const LIMITED = 'http://localhost:4411/api';
@@ -106,7 +108,10 @@ async function upload(c, noteId, name, bytes = PNG(), type = 'image/png') {
   const res = await fetch(`${BASE}/notes/${noteId}/attachments`, { method: 'POST', headers: { cookie: c.cookie }, body: form });
   return { status: res.status, attachment: (await res.json()).attachment };
 }
-const storedFiles = () => new Set(fs.readdirSync(uploadDir));
+// Stored objects as keys ("<userId>/<uuid>.<ext>"), wherever they sit under the upload folder.
+const storedFiles = () => new Set(fs.readdirSync(uploadDir, { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile())
+  .map((e) => path.relative(uploadDir, path.join(e.parentPath, e.name)).split(path.sep).join('/')));
 
 // --- Requires authentication ---
 const anon = client();

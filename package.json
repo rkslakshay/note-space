@@ -1,0 +1,9 @@
+{
+  "name": "notespace",
+  "private": true,
+  "description": "Root manifest for Vercel: api/index.js is an ES module, and Vercel takes the Node.js version from here. The app's dependencies live in backend/ and frontend/.",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  }
+}

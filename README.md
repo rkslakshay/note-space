@@ -175,6 +175,63 @@ NoteSpace has not been deployed anywhere by this repository's tooling; these are
 
 On every later release: back up, deploy the code, `npx prisma migrate deploy`, restart, check `/api/health`.
 
+## Free deployment (Vercel + Supabase)
+
+NoteSpace can run for $0 a month on free tiers: **Vercel Hobby** serves the frontend from its CDN and the API as one serverless function, and **Supabase Free** provides PostgreSQL and a private Storage bucket for attachments. Nothing has been deployed by this repository's tooling; the steps below are what is needed. The single-server setup above keeps working unchanged.
+
+```
+browser ──HTTPS──> Vercel CDN: frontend/dist (static)
+        └──/api──> Vercel Function: api/index.js = the same Express app (no app.listen)
+                     ├── Supabase PostgreSQL (transaction pooler, port 6543)
+                     └── Supabase Storage, private bucket (secret key, server only)
+browser ──uploads──> one-time signed upload URL (file goes straight to storage)
+browser ──downloads─> 302 to a signed URL valid for 10 minutes, after the API checks ownership
+Vercel Cron (daily) ──> /api/cron/maintenance (orphaned uploads, expired counters and tokens)
+```
+
+**What changes on Vercel, and why**
+
+| Concern | Single server | Vercel |
+| --- | --- | --- |
+| Attachments | `backend/uploads` | Private Supabase bucket (`STORAGE_DRIVER=supabase`); the app refuses to start on Vercel with local storage, since function disks are temporary |
+| Uploads | Browser PUTs to this server | Browser PUTs to a signed storage URL, then the API verifies size and file signature before recording it (request bodies on Vercel are limited to 4.5 MB) |
+| Downloads | Streamed by the server | Ownership check, then redirect to a short-lived signed URL |
+| Rate limits, export locks | In memory | Shared `RateLimit` table (`RATE_LIMIT_STORE=database`, enforced on Vercel), so every instance applies the same limits |
+| Housekeeping | Timer in the server | Vercel Cron, once a day (`CRON_SECRET`) |
+| Export | Streams for as long as needed | Streams, but must finish within 300 seconds: keep `EXPORT_MAX_MB` modest |
+| Security headers | Set by Express | `vercel.json` for pages, Express for the API |
+
+**Free-tier limits** (from the providers' pages, November 2026; check them again before relying on them)
+
+| Service | Limit | What NoteSpace does about it |
+| --- | --- | --- |
+| Vercel Hobby | 300 s per function; 4.5 MB request bodies (responses unlimited when streamed); 1M invocations, 4 CPU-hours, 100 GB data transfer per month; cron at most daily; usage over the limits pauses the feature for 30 days, it is not charged | Direct uploads, streamed exports, `EXPORT_MAX_MB`, daily cron |
+| Vercel Hobby use | Check Vercel's fair-use guidelines: Hobby is generally meant for personal projects (not verified for this README) | Use a paid plan if your use is commercial |
+| Supabase Free database | 500 MB | Version retention and quotas; watch usage in the dashboard |
+| Supabase Free storage | 1 GB, 50 MB per file, 5 GB egress a month | `STORAGE_TOTAL_LIMIT_MB=900`, `UPLOAD_QUOTA_MB`, 10 MB files, 5-minute browser caching of downloads |
+| Supabase Free pausing | Projects pause after a week of inactivity | The daily cron touches the database; if a project is paused anyway, resume it in the dashboard |
+| Supabase Free backups | None | Your own backups: `npm run backup` (database and files) from your computer |
+| Cold starts | Functions and the database may need a moment after idle periods | None needed; the first request after a quiet period is slower |
+
+Neon's free PostgreSQL is a reasonable alternative for the database (1 GB, never pauses, 6-hour point-in-time restore) and works with the same code through its pooled URL, but it has no file storage, so Supabase would still be needed for attachments.
+
+**Deployment steps** (each needs your own accounts; nothing here costs money on the free plans)
+
+1. Supabase: create a free project (pick the region nearest your users). From *Connect*, copy the **transaction pooler** URL (port 6543) and the **session pooler** URL (port 5432). From *Project Settings → API keys*, copy a **secret key** and the **publishable key**.
+2. From your computer, apply the migrations through the session pooler (Prisma's migrations can't run through the transaction pooler):
+   ```bash
+   cd backend
+   DATABASE_URL="<session pooler URL>" npx prisma migrate deploy
+   DATABASE_URL="<session pooler URL>" npx prisma migrate status
+   ```
+3. Create the private bucket: `STORAGE_DRIVER=supabase SUPABASE_URL=... SUPABASE_SECRET_KEY=... node scripts/storage-setup.mjs` (private, 10 MB per file, images and PDFs only; safe to re-run).
+4. Vercel: import the Git repository as a new project with the **repository root** as the root directory (`vercel.json` sets the install, build and output). Add the variables from `vercel.env.example` as Production variables, with a new `JWT_SECRET` and `CRON_SECRET`.
+5. Deploy, then set `CLIENT_ORIGIN` to the production URL and redeploy. Use the production URL: preview deployments have other URLs, and the CSRF check rejects their writes.
+6. Verify: `/api/health` returns `{"ok":true}`; register, upload an image and a PDF, download them, export, and check in Supabase that the bucket is private.
+7. Back up regularly from your computer: `STORAGE_DRIVER=supabase SUPABASE_URL=... SUPABASE_SECRET_KEY=... DATABASE_URL="<session pooler URL>" npm run backup` (needs the PostgreSQL client tools, version 17 or later).
+
+Connection notes: the transaction pooler needs `pgbouncer=true` (Prisma then avoids prepared statements). `connection_limit=3` keeps each function instance to a few connections; the app's transactions were tested with a limit of one.
+
 ## Database
 
 ```bash
@@ -254,6 +311,7 @@ npm run test:account                                                      # star
 - `tests/security.test.mjs` – JWT tampering, token revocation, CSRF, injection, IDOR on every resource, upload validation, quotas, rate limits, concurrency, pagination.
 - `tests/versions.test.mjs` – version history: snapshots, duplicates, interval, listing, isolation, auth, validation, restore, concurrency races, retention, Trash and permanent deletion.
 - `tests/account.test.mjs` – profile, password change, session invalidation, preferences, export (contents, integrity, isolation, safe file names, secrets, limits), account deletion (cascade, file cleanup, other users, simultaneous uploads), orphan cleanup, database failure. It uses a temporary upload folder, and deletes most of the accounts it creates.
+- `tests/serverless.test.mjs` – the Vercel entry point and configuration guards, direct uploads and signed downloads against a local stand-in for Supabase Storage (`tests/helpers/fakeSupabaseStorage.mjs`, written from Supabase's documented REST contract), token tampering and expiry, storage failures, quotas, export from object storage, limits and export locks shared across instances, the maintenance cron, a one-connection pool and database failure. Run with `npm run test:serverless` (ports 4450-4459).
 - `tests/production.test.mjs` – production server behaviour (static serving, caching, CSP, Secure cookie, CORS, startup validation). Start a server with `NODE_ENV=production CLIENT_ORIGIN=http://localhost:4300 PORT=4300` after building the frontend, then run `API_URL=http://localhost:4300/api CLIENT_ORIGIN=http://localhost:4300 npm run test:production`.
 
 ## Features
@@ -353,8 +411,9 @@ backend/
     controllers/              # auth, account, export, notes, versions, folders, tags, attachments, dashboard
     services/noteService.js   # ownership checks, search text, purge helpers
     middleware/               # auth, validate, upload, rateLimit, error
-    lib/                      # prisma client, HttpError, streaming ZIP writer
-  scripts/                    # backup, restore, cleanup-test-data, cleanup-orphan-files
+    lib/                      # prisma client, HttpError, streaming ZIP writer, shared limit store, upload tokens
+    storage/                  # attachment storage: local disk or Supabase Storage (same interface)
+  scripts/                    # backup, restore, storage-setup, cleanup-test-data, cleanup-orphan-files
   tests/                      # api, security, versions, account, production suites
   uploads/                    # stored attachments (git-ignored)
 frontend/
@@ -391,7 +450,10 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 | POST | `/notes/:id/restore` | Restore from Trash |
 | DELETE | `/notes/:id/permanent` | Delete forever (must be in Trash) |
 | DELETE | `/notes/trash` | Empty Trash |
-| POST | `/notes/:id/attachments` | Upload (multipart field `file`) |
+| POST | `/notes/:id/attachments` | Upload through the API (multipart field `file`; up to 4.5 MB on Vercel) |
+| POST | `/notes/:id/attachments/uploads` | Start a direct upload (`{ name, type, size }`): returns a one-time upload URL and a token |
+| POST | `/notes/:id/attachments/uploads/complete` | Verify and record a direct upload (`{ token }`) |
+| GET | `/cron/maintenance` | Daily housekeeping; requires `Authorization: Bearer <CRON_SECRET>` |
 | GET / DELETE | `/attachments/:id/file`, `/attachments/:id` | Download / delete |
 | GET | `/notes/:id/versions` | Version list, newest first (`{ versions: [{ id, title, createdAt, excerpt, words }] }`) |
 | GET | `/notes/:id/versions/:versionId` | One version with full content (`{ version }`) |

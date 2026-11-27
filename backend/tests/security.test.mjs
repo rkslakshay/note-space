@@ -25,7 +25,7 @@ function client(base = BASE) {
     if (set && !opts.keepCookie) c.cookie = set.split(';')[0];
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('json') ? await res.json() : await res.arrayBuffer();
-    return { status: res.status, data, headers: res.headers };
+    return { status: res.status, data, headers: res.headers, redirected: res.redirected, url: res.url };
   };
   return c;
 }
@@ -131,8 +131,14 @@ ok(r.data.note.tags.length === 1 && r.data.note.attachments.length === 1, 'alice
 
 // --- Uploads ---
 r = await a('GET', `/attachments/${att.id}/file`);
-ok(r.headers.get('cache-control') === 'private, no-cache', 'attachments revalidated, not cached blindly');
-ok(/^inline; filename\*=UTF-8''/.test(r.headers.get('content-disposition')), 'content-disposition encoded');
+if (r.redirected) {
+  // Object storage (STORAGE_DRIVER=supabase): the API checked ownership, then handed out a signed URL.
+  ok(new URL(r.url).searchParams.has('token') && !r.url.includes('/api/'), 'attachments served through a signed, expiring storage URL');
+  ok(r.status === 200, 'signed URL serves the file');
+} else {
+  ok(r.headers.get('cache-control') === 'private, no-cache', 'attachments revalidated, not cached blindly');
+  ok(/^inline; filename\*=UTF-8''/.test(r.headers.get('content-disposition')), 'content-disposition encoded');
+}
 r = await a('POST', `/notes/${findme.id}/attachments`, pdf(10, 'résumé.pdf'));
 ok(r.status === 201 && r.data.attachment.originalName === 'résumé.pdf', 'UTF-8 filename kept');
 r = await a('POST', `/notes/${findme.id}/attachments`, pdf(10, 'bad\u0007name.pdf'));

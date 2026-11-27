@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pgEnvFromUrl, runPgTool } from './pg.mjs';
+import { cloudStorageFromEnv, localKeys, pgEnvFromUrl, runPgTool } from './pg.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const uploadDir = process.env.UPLOAD_DIR ? path.resolve(root, process.env.UPLOAD_DIR) : path.join(root, 'uploads');
@@ -34,15 +34,26 @@ try {
   await runPgTool('pg_restore', ['--clean', '--if-exists', '--no-owner', '--no-privileges', '--single-transaction', '--dbname', env.PGDATABASE, dump], env);
 
   console.log('Restoring attachments (existing files are kept)...');
-  await fs.mkdir(uploadDir, { recursive: true });
-  const files = await fs.readdir(path.join(dir, 'uploads')).catch(() => []);
+  const files = await localKeys(path.join(dir, 'uploads'));
+  const cloud = await cloudStorageFromEnv();
   let copied = 0;
-  for (const name of files) {
-    try {
-      await fs.copyFile(path.join(dir, 'uploads', name), path.join(uploadDir, name), fs.constants.COPYFILE_EXCL);
+  if (cloud) {
+    const present = new Set();
+    for await (const { key } of cloud.list()) present.add(key);
+    const { contentTypeOf } = await import('../src/storage/keys.js');
+    for (const key of files.filter((k) => !present.has(k))) {
+      await cloud.put(key, await fs.readFile(path.join(dir, 'uploads', key)), contentTypeOf(key));
       copied++;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+    }
+  } else {
+    for (const key of files) {
+      try {
+        await fs.mkdir(path.dirname(path.join(uploadDir, key)), { recursive: true });
+        await fs.copyFile(path.join(dir, 'uploads', key), path.join(uploadDir, key), fs.constants.COPYFILE_EXCL);
+        copied++;
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+      }
     }
   }
   console.log(`Restore complete: database restored, ${copied} attachment file(s) copied, ${files.length - copied} already present.`);

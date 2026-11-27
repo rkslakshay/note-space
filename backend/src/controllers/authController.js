@@ -15,7 +15,7 @@ const DUMMY_HASH = bcrypt.hashSync('notespace-timing-equaliser', 12);
 // Limits guesses at one account from any number of IPs (the route's limiter is per IP). Keyed by the
 // submitted email whether or not it exists, so the limit doesn't reveal which accounts do. The cost: someone
 // who knows an email can keep its owner out for the window. Existing sessions aren't affected.
-const loginAttempts = attemptLimiter({ max: config.loginAccountLimit });
+const loginAttempts = attemptLimiter({ name: 'login-account', max: config.loginAccountLimit });
 
 export function setSession(res, userId, tokenVersion = 0) {
   res.cookie(COOKIE_NAME, signToken(userId, tokenVersion), cookieOptions);
@@ -38,7 +38,7 @@ export async function register(req, res) {
 
 export async function login(req, res) {
   const { email, password } = req.body;
-  const retryAfter = loginAttempts.take(email);
+  const retryAfter = await loginAttempts.take(email);
   if (retryAfter) {
     res.setHeader('Retry-After', retryAfter);
     throw new HttpError(429, 'Too many login attempts for this account. Please try again later.');
@@ -46,7 +46,7 @@ export async function login(req, res) {
   const user = await prisma.user.findUnique({ where: { email } });
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, 'Invalid email or password');
-  loginAttempts.clear(email);
+  await loginAttempts.clear(email);
   setSession(res, user.id, user.tokenVersion);
   res.json({ user: toPublicUser(user) });
 }

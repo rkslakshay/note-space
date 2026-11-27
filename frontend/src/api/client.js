@@ -41,14 +41,25 @@ export const notesApi = {
   restore: (id) => api.post(`/notes/${id}/restore`),
   destroy: (id) => api.delete(`/notes/${id}/permanent`),
   emptyTrash: () => api.delete('/notes/trash').then((r) => r.data.count),
-  upload: (id, file, onProgress) => {
-    const form = new FormData();
-    form.append('file', file);
-    return api
-      .post(`/notes/${id}/attachments`, form, {
+  // The file goes straight to storage through a one-time upload URL (serverless request bodies are
+  // limited to 4.5 MB), then the API checks what arrived and records it.
+  upload: async (id, file, onProgress) => {
+    const { upload, token } = (await api.post(`/notes/${id}/attachments/uploads`, { name: file.name, type: file.type, size: file.size })).data;
+    try {
+      await axios.request({
+        method: upload.method,
+        url: upload.url,
+        data: file,
+        headers: upload.headers,
         onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
-      })
-      .then((r) => r.data.attachment);
+      });
+    } catch (err) {
+      // Storage's own error text isn't written for users; say what happened in our words.
+      const status = err.response?.status;
+      const message = !err.response ? 'Cannot reach the file storage' : status === 413 ? 'File is too large (max 10 MB)' : 'Upload failed, please try again';
+      throw Object.assign(new Error(message), { response: { status, data: { error: message } } });
+    }
+    return (await api.post(`/notes/${id}/attachments/uploads/complete`, { token })).data.attachment;
   },
   deleteAttachment: (id) => api.delete(`/attachments/${id}`),
 };

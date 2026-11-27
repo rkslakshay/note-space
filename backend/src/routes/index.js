@@ -1,9 +1,14 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { rateLimit } from '../middleware/rateLimit.js';
-import { upload } from '../middleware/upload.js';
+import { ALLOWED_TYPES, upload } from '../middleware/upload.js';
+import { config } from '../config.js';
+import { HttpError } from '../lib/httpError.js';
+import { storage } from '../storage/index.js';
+import { runMaintenance } from '../services/maintenance.js';
 import * as auth from '../controllers/authController.js';
 import * as notes from '../controllers/notesController.js';
 import * as folders from '../controllers/foldersController.js';
@@ -74,14 +79,38 @@ const schemas = {
     color: z.enum(FOLDER_COLORS).optional(),
   }),
   tag: z.object({ name: z.string().trim().min(1, 'Tag name is required').max(40) }),
+  uploadIntent: z.object({
+    name: z.string().min(1, 'File name is required').max(1000),
+    type: z.enum(Object.keys(ALLOWED_TYPES), { error: 'Only PNG, JPEG, GIF, WebP images and PDF files are allowed' }),
+    size: z.number().int().min(1, 'The file is empty').max(config.maxUploadBytes, 'File is too large (max 10 MB)'),
+  }),
+  uploadComplete: z.object({ token: z.string().min(1).max(4000) }),
 };
 
 const byId = validate(schemas.params, 'params');
 const router = Router();
 
-router.post('/auth/register', rateLimit(), validate(schemas.register), auth.register);
-router.post('/auth/login', rateLimit(), validate(schemas.login), auth.login);
+router.post('/auth/register', rateLimit({ name: 'register' }), validate(schemas.register), auth.register);
+router.post('/auth/login', rateLimit({ name: 'login' }), validate(schemas.login), auth.login);
 router.post('/auth/logout', auth.logout);
+
+// Daily housekeeping, called by Vercel Cron with "Authorization: Bearer <CRON_SECRET>". Disabled
+// unless CRON_SECRET is set.
+const cronAuthorized = (req) => {
+  const expected = Buffer.from(`Bearer ${config.cronSecret}`);
+  const given = Buffer.from(req.get('authorization') || '');
+  return !!config.cronSecret && given.length === expected.length && crypto.timingSafeEqual(given, expected);
+};
+router.get('/cron/maintenance', async (req, res) => {
+  if (!cronAuthorized(req)) throw new HttpError(401, 'Authentication required');
+  res.json({ ok: true, ...(await runMaintenance()) });
+});
+
+// Local storage only: where browsers send files when there is no storage service (the token in the
+// URL, issued for one key, is the permission).
+if (storage.kind === 'local') {
+  router.put('/storage/local/:token', express.raw({ type: () => true, limit: config.maxUploadBytes }), (req, res) => storage.receiveUpload(req, res));
+}
 
 // Everything below requires a verified session.
 router.use(requireAuth);
@@ -89,7 +118,7 @@ router.get('/auth/me', auth.me);
 router.get('/dashboard', getDashboard);
 
 // Password checks are limited per account, so a stolen session can't be used to guess the password.
-const passwordAttempts = rateLimit({ key: (req) => req.userId });
+const passwordAttempts = rateLimit({ name: 'password', key: (req) => req.userId });
 router.patch('/account/profile', validate(schemas.profile), account.updateProfile);
 router.patch('/account/preferences', validate(schemas.preferences), account.updatePreferences);
 router.post('/account/password', passwordAttempts, validate(schemas.changePassword), account.changePassword);
@@ -106,6 +135,8 @@ router.delete('/notes/:id', byId, notes.trashNote);
 router.post('/notes/:id/restore', byId, notes.restoreNote);
 router.delete('/notes/:id/permanent', byId, notes.deleteNotePermanently);
 router.post('/notes/:id/attachments', byId, upload.single('file'), attachments.uploadAttachment);
+router.post('/notes/:id/attachments/uploads', byId, validate(schemas.uploadIntent), attachments.createUpload);
+router.post('/notes/:id/attachments/uploads/complete', byId, validate(schemas.uploadComplete), attachments.completeUpload);
 
 const byVersion = validate(schemas.versionParams, 'params');
 router.get('/notes/:id/versions', byId, versions.listVersions);

@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
+import { cloudStorageFromEnv } from './pg.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const uploadDir = process.env.UPLOAD_DIR ? path.resolve(root, process.env.UPLOAD_DIR) : path.join(root, 'uploads');
@@ -48,9 +49,11 @@ try {
     } else {
       const ids = users.map((u) => u.id);
       const files = await prisma.attachment.findMany({ where: { userId: { in: ids } }, select: { storedName: true } });
-      // Rows first (notes, folders, tags, attachments cascade from the user), then the files on disk.
+      // Rows first (notes, folders, tags, attachments cascade from the user), then the stored files.
       const { count } = await prisma.user.deleteMany({ where: { id: { in: ids } } });
-      await Promise.all(files.map((f) => fs.unlink(path.join(uploadDir, f.storedName)).catch(() => {})));
+      const cloud = await cloudStorageFromEnv();
+      if (cloud) await cloud.remove(files.map((f) => f.storedName));
+      else await Promise.all(files.map((f) => fs.unlink(path.join(uploadDir, f.storedName)).catch(() => {})));
       console.log(`Deleted ${count} account(s) and ${files.length} attachment file(s).`);
     }
   }

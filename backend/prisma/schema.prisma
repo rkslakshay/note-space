@@ -111,6 +111,16 @@ model RevokedToken {
   @@index([expiresAt])
 }
 
+// Rate-limit counters and export locks shared by all app instances (RATE_LIMIT_STORE=database).
+// Keys are hashed; expired rows are purged by the daily maintenance job.
+model RateLimit {
+  key     String   @id @db.VarChar(120)
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
 // Earlier states of a note (title + Tiptap HTML). Removed with the note (permanent delete) or user;
 // kept while the note is in Trash. The composite FK guarantees version.userId == note.userId.
 model NoteVersion {

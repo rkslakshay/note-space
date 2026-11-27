@@ -1,7 +1,5 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { prisma } from '../lib/prisma.js';
-import { config } from '../config.js';
+import { storage } from '../storage/index.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 
 const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
@@ -81,17 +79,15 @@ export async function assertTagsOwned(userId, tagIds) {
   if (count !== new Set(tagIds).size) throw new HttpError(400, 'One or more tags not found');
 }
 
-// Best-effort: the database is the source of truth, so a file that can't be removed is logged and
-// left for scripts/cleanup-orphan-files.mjs. Returns the names that could not be removed.
+// Best-effort: the database is the source of truth, so a file that can't be removed is logged and left
+// for the orphan sweep (daily maintenance, or scripts/cleanup-orphan-files.mjs). Returns the names
+// that could not be removed.
 export async function removeFiles(storedNames) {
-  const failed = [];
-  await Promise.all(storedNames.map(async (name) => {
-    try {
-      await fs.unlink(path.join(config.uploadDir, path.basename(name)));
-    } catch (err) {
-      if (err.code !== 'ENOENT') failed.push(name);
-    }
-  }));
+  if (!storedNames.length) return [];
+  const failed = await storage.remove(storedNames).catch((err) => {
+    console.error('Attachment removal failed:', err.message);
+    return storedNames;
+  });
   if (failed.length) console.error(`Could not remove ${failed.length} attachment file(s): ${failed.join(', ')}`);
   return failed;
 }

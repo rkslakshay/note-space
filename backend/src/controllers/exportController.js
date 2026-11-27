@@ -1,29 +1,41 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import { config } from '../config.js';
 import { prisma } from '../lib/prisma.js';
 import { HttpError } from '../lib/httpError.js';
 import { ZipWriter } from '../lib/zip.js';
+import { limitStore } from '../lib/limitStore.js';
 import { rateLimit } from '../middleware/rateLimit.js';
+import { storage } from '../storage/index.js';
 
 const ROOT = 'notespace-export';
 const NOTE_PAGE = 50; // notes can be 2 MB each, so a page holds at most about 100 MB of text
 const ATTACHMENT_PAGE = 200;
 const MAX_ATTACHMENTS = 60_000; // ZIP entry limit, with room for the JSON files
-const MAX_ESTIMATED_BYTES = 3 * 1024 ** 3; // well inside the 4 GiB ZIP limit
+const ZIP_SAFE_BYTES = 3 * 1024 ** 3; // well inside the 4 GiB ZIP limit
 const MAX_CONCURRENT = 3;
+// Export locks expire on their own, so a crashed export can't block its user. On Vercel a function
+// runs for at most 5 minutes; a long-running server may take longer for very large accounts.
+const LEASE_MS = (config.isServerless ? 6 : 60) * 60 * 1000;
+const LEASE = 'lease:export:';
 const TOO_MANY = 'Too many exports in the last hour. Please try again later.';
 
 export const exportLimit = rateLimit({
-  windowMs: 60 * 60 * 1000, max: config.exportRateLimit, key: (req) => req.userId, message: TOO_MANY,
+  name: 'export', windowMs: 60 * 60 * 1000, max: config.exportRateLimit, key: (req) => req.userId, message: TOO_MANY,
 });
 
-const running = new Set(); // user ids; in memory, like the rate limiter (single instance)
+const IN_PROGRESS = 'An export is already in progress. Wait for it to finish, then try again.';
+const BUSY = 'The server is busy with other exports. Please try again in a few minutes.';
 
-function assertCanStart(userId) {
-  if (running.has(userId)) throw new HttpError(409, 'An export is already in progress. Wait for it to finish, then try again.');
-  if (running.size >= MAX_CONCURRENT) throw new HttpError(503, 'The server is busy with other exports. Please try again in a few minutes.');
+// Locks live in the shared limit store, so they also hold across serverless instances.
+async function assertCanStart(userId) {
+  if (await limitStore.peek(LEASE + userId)) throw new HttpError(409, IN_PROGRESS);
+  if (await limitStore.countActive(LEASE) >= MAX_CONCURRENT) throw new HttpError(503, BUSY);
+}
+
+async function startExport(userId) {
+  if (await limitStore.countActive(LEASE) >= MAX_CONCURRENT) throw new HttpError(503, BUSY);
+  if (!(await limitStore.acquire(LEASE + userId, LEASE_MS))) throw new HttpError(409, IN_PROGRESS);
 }
 
 // What an export would contain, and a refusal if it can't be produced. Runs before the download starts.
@@ -40,15 +52,16 @@ async function summarize(userId) {
       (SELECT coalesce(sum(octet_length("content")), 0) FROM "NoteVersion" WHERE "userId" = ${userId})::float8 AS "versionBytes"`);
   const { noteBytes, versionBytes, ...summary } = counts;
   const estimatedBytes = noteBytes + versionBytes + summary.attachmentBytes;
-  if (estimatedBytes > MAX_ESTIMATED_BYTES || summary.attachments > MAX_ATTACHMENTS) {
-    throw new HttpError(413, 'Your account is too large to export in one archive. Contact the administrator of this NoteSpace server.');
+  if (estimatedBytes > Math.min(ZIP_SAFE_BYTES, config.exportMaxBytes) || summary.attachments > MAX_ATTACHMENTS) {
+    const mb = (n) => `${Math.ceil(n / 1024 / 1024)} MB`;
+    throw new HttpError(413, `Your data (about ${mb(estimatedBytes)}) is larger than this server can export in one archive (${mb(Math.min(ZIP_SAFE_BYTES, config.exportMaxBytes))}). Delete large attachments you no longer need, or contact the administrator.`);
   }
   return { ...summary, estimatedBytes };
 }
 
 export async function exportSummary(req, res) {
-  if (exportLimit.isExhausted(req)) throw new HttpError(429, TOO_MANY);
-  assertCanStart(req.userId);
+  if (await exportLimit.isExhausted(req)) throw new HttpError(429, TOO_MANY);
+  await assertCanStart(req.userId);
   res.json({ summary: await summarize(req.userId) });
 }
 
@@ -98,13 +111,13 @@ async function addAttachments(zip, userId) {
     });
     if (!rows.length) return { written, missing };
     for (const a of rows) {
-      const file = await fs.open(path.join(config.uploadDir, path.basename(a.storedName))).catch(() => null);
+      const file = await storage.open(a.storedName);
       if (!file) {
         missing.push({ id: a.id, noteId: a.noteId, originalName: a.originalName });
         continue;
       }
       const relative = `attachments/${a.id}-${safeFileName(a.originalName)}`;
-      await zip.add(`${ROOT}/${relative}`, file.createReadStream(), { level: 1 });
+      await zip.add(`${ROOT}/${relative}`, file, { level: 1 });
       written.set(a.id, relative);
     }
     cursor = rows[rows.length - 1].id;
@@ -182,8 +195,7 @@ export async function downloadExport(req, res, next) {
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') throw new HttpError(403, 'Cross-origin request blocked');
 
   const { userId } = req;
-  assertCanStart(userId);
-  running.add(userId);
+  await startExport(userId);
   try {
     await summarize(userId);
     const day = new Date().toISOString().slice(0, 10);
@@ -202,6 +214,6 @@ export async function downloadExport(req, res, next) {
       res.destroy(err);
     }
   } finally {
-    running.delete(userId);
+    await limitStore.clear(LEASE + userId).catch(() => {});
   }
 }

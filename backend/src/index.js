@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { app } from './app.js';
 import { prisma } from './lib/prisma.js';
 import { purgeExpiredRevocations } from './controllers/authController.js';
+import { limitStore } from './lib/limitStore.js';
 
 try {
   await prisma.$connect();
@@ -11,11 +12,13 @@ try {
   process.exit(1);
 }
 
-const purge = () => purgeExpiredRevocations().catch((err) => console.error('Revocation cleanup failed:', err.message));
+// A long-running server tidies up on a timer; on Vercel the daily cron job (/api/cron/maintenance) does it.
+const purge = () => Promise.all([purgeExpiredRevocations(), limitStore.purge()])
+  .catch((err) => console.error('Cleanup failed:', err.message));
 purge();
 setInterval(purge, 6 * 60 * 60 * 1000).unref();
 
-await fs.mkdir(config.uploadDir, { recursive: true });
+if (config.storage.driver === 'local') await fs.mkdir(config.uploadDir, { recursive: true });
 
 const server = app.listen(config.port, () => {
   console.log(`NoteSpace ${config.isProd ? 'production' : 'development'} server on port ${config.port} (app origin ${config.clientOrigin})`);

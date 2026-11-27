@@ -20,6 +20,28 @@ export function pgEnvFromUrl(url) {
   return { env, schema: u.searchParams.get('schema') || 'public' };
 }
 
+// The Supabase bucket, when attachments live there (STORAGE_DRIVER=supabase), else null.
+export async function cloudStorageFromEnv() {
+  if (process.env.STORAGE_DRIVER !== 'supabase') return null;
+  const { createSupabaseStorage } = await import('../src/storage/supabaseStorage.js');
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!process.env.SUPABASE_URL || !secretKey) throw new Error('STORAGE_DRIVER=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY');
+  return createSupabaseStorage({ url: new URL(process.env.SUPABASE_URL).origin, secretKey, bucket: process.env.SUPABASE_BUCKET || 'attachments' });
+}
+
+// Attachment keys ("<userId>/<uuid>.<ext>" or "<uuid>.<ext>") of the files under `dir`.
+export async function localKeys(dir) {
+  const { isStorageKey } = await import('../src/storage/keys.js');
+  const fs = await import('node:fs/promises');
+  const entries = await fs.readdir(dir, { recursive: true, withFileTypes: true }).catch((err) => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  });
+  return entries.filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath ?? e.path, e.name)).split(path.sep).join('/'))
+    .filter(isStorageKey);
+}
+
 // Runs a PostgreSQL client tool (from PATH, or from PG_BIN if set).
 export function runPgTool(tool, args, pgEnv) {
   const bin = process.env.PG_BIN ? path.join(process.env.PG_BIN, tool) : tool;
