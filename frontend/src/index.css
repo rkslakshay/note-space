@@ -322,3 +322,21 @@
 
 /* Search match highlight */
 mark { background: var(--highlight); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* ------------------------------------------ Landing ------------------------------------------ */
+/* Ruled-paper texture: hairlines on the baseline grid, used sparingly behind product previews. */
+.ns-ruled {
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 31px, color-mix(in srgb, var(--line) 70%, transparent) 31px, color-mix(in srgb, var(--line) 70%, transparent) 32px);
+}
+/* Scroll reveal: content is visible by default (no JS, reduced motion); [data-reveal] only animates in. */
+[data-reveal] { transition: opacity 620ms var(--ease-out), transform 620ms var(--ease-out); }
+[data-reveal='hidden'] { opacity: 0; transform: translateY(14px); }
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal='hidden'] { opacity: 1; transform: none; }
+}
+@keyframes caret-blink { 50% { opacity: 0; } }
+.ns-caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 1px; vertical-align: -0.12em; background: var(--accent-text); animation: caret-blink 1.05s steps(1) infinite; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+.ns-rise { animation: rise 700ms var(--ease-out) both; }
+/* The live editor demo scrolls inside its card, so its formatting dock stays inside the card too. */
+.ns-demo .tiptap { min-height: 15rem; }

@@ -66,7 +66,7 @@ export default function AuthPage({ mode }) {
   return (
     <div className="flex min-h-full bg-sidebar lg:p-2">
       <aside className="hidden w-[42%] max-w-[560px] flex-col justify-between p-10 lg:flex xl:p-12">
-        <Logo to={isLogin ? '/login' : '/register'} />
+        <Logo to="/welcome" />
         <div>
           <h2 className="title-page max-w-sm !text-[42px] !leading-[1.08]">A calm place for everything on your mind.</h2>
           <dl className="mt-9 max-w-sm space-y-4">
@@ -86,7 +86,7 @@ export default function AuthPage({ mode }) {
           <IconButton label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} icon={theme === 'dark' ? Sun : Moon} onClick={toggleTheme} />
         </div>
         <div className="w-full max-w-[350px]">
-          <div className="mb-8 lg:hidden"><Logo to={isLogin ? '/login' : '/register'} /></div>
+          <div className="mb-8 lg:hidden"><Logo to="/welcome" /></div>
           <h1 className="title-page !text-[32px]">{isLogin ? 'Welcome back' : 'Create your account'}</h1>
           <p className="mt-1.5 text-sm text-fg-3">
             {isLogin ? 'Log in to pick up where you left off.' : 'Start capturing ideas in seconds.'}

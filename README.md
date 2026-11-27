@@ -316,6 +316,8 @@ npm run test:account                                                      # star
 
 ## Features
 
+- **Landing page** – `/` for visitors (the dashboard when signed in; `/welcome` shows the landing page to anyone), with working demos of the real editor, search and version history on sample data. `/privacy` and `/terms` describe what the software does with data; whoever operates a public server should review them and add contact details.
+
 - **Auth** – register, log in, log out; bcrypt (cost 12) password hashing; HS256 JWT in an httpOnly, SameSite=Lax cookie, revoked server-side on logout; rate-limited auth endpoints; protected routes on client and server.
 - **Settings** – display name; change password (signs out other devices); theme and default notes display, saved to the account; data export; account deletion.
 - **Data export** – one ZIP with everything you own (see below).

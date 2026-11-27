@@ -11,6 +11,11 @@ import NotesPage from './pages/NotesPage';
 // The editor (Tiptap) is the heaviest part of the bundle; load it on demand.
 const NotePage = lazy(() => import('./pages/NotePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+// Public pages are separate chunks: the app doesn't download them, and they don't download the app's pages.
+const Landing = lazy(() => import('./pages/Landing'));
+const LegalPage = lazy(() => import('./pages/LegalPage'));
+
+const publicPage = (page) => <Suspense fallback={<PageLoader fullScreen />}>{page}</Suspense>;
 
 function RequireAuth({ children }) {
   const { user, loading, bootError, checkSession } = useAuth();
@@ -22,6 +27,8 @@ function RequireAuth({ children }) {
         action={<Button icon={RotateCcw} onClick={checkSession}>Try again</Button>} />
     );
   }
+  // Signed out, the home address is the landing page; everything else asks to log in first.
+  if (!user && location.pathname === '/') return publicPage(<Landing />);
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   return children;
 }
@@ -37,6 +44,9 @@ function GuestOnly({ children }) {
 export default function App() {
   return (
     <Routes>
+      <Route path="/welcome" element={publicPage(<Landing />)} />
+      <Route path="/privacy" element={publicPage(<LegalPage doc="privacy" />)} />
+      <Route path="/terms" element={publicPage(<LegalPage doc="terms" />)} />
       <Route path="/login" element={<GuestOnly><AuthPage mode="login" /></GuestOnly>} />
       <Route path="/register" element={<GuestOnly><AuthPage mode="register" /></GuestOnly>} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
