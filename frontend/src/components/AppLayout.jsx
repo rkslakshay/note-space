@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import CommandPalette from './CommandPalette';
+import ShortcutsDialog from './ShortcutsDialog';
 import ErrorBoundary from './ErrorBoundary';
 import { WorkspaceProvider } from '../context/WorkspaceContext';
 import { LayoutContext } from '../context/LayoutContext';
@@ -15,6 +16,9 @@ export default function AppLayout() {
   const [drawer, setDrawer] = useState(false);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [palette, setPalette] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+  // Focus mode (editor): the sidebar steps aside so only the writing column remains.
+  const [focusMode, setFocusMode] = useState(false);
   const location = useLocation();
   const main = useRef(null);
 
@@ -26,11 +30,17 @@ export default function AppLayout() {
     }),
     openDrawer: () => setDrawer(true),
     openPalette: () => setPalette(true),
-  }), [collapsed]);
+    openShortcuts: () => setShortcuts(true),
+    focusMode,
+    setFocusMode,
+  }), [collapsed, focusMode]);
 
   // Global shortcuts: Ctrl/Cmd+K opens the command palette, Ctrl/Cmd+\ toggles the sidebar.
   useEffect(() => {
     const onKey = (e) => {
+      // "?" anywhere outside a text field lists the keyboard shortcuts.
+      const typing = e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      if (e.key === '?' && !typing && !e.ctrlKey && !e.metaKey && !document.querySelector('[role="dialog"]')) { e.preventDefault(); setShortcuts(true); }
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(true); }
       if (e.key === '\\') { e.preventDefault(); layout.toggleCollapsed(); }
@@ -67,7 +77,7 @@ export default function AppLayout() {
           Skip to content
         </a>
         <div className="flex h-full bg-sidebar">
-          <aside className={`hidden shrink-0 transition-[width] duration-200 ease-out lg:block ${collapsed ? 'w-[60px]' : 'w-[248px]'}`}>
+          <aside className={`hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out lg:block ${focusMode ? 'w-0' : collapsed ? 'w-[60px]' : 'w-[248px]'}`} inert={focusMode || undefined}>
             <Sidebar rail={collapsed} />
           </aside>
 
@@ -80,7 +90,7 @@ export default function AppLayout() {
             </div>
           )}
 
-          <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
+          <div className={`min-w-0 flex-1 lg:py-2 lg:pr-2 ${focusMode ? 'lg:pl-2' : ''}`}>
             <main
               id="main"
               ref={main}
@@ -92,7 +102,8 @@ export default function AppLayout() {
             </main>
           </div>
         </div>
-        <CommandPalette open={palette} onClose={() => setPalette(false)} />
+        <CommandPalette open={palette} onClose={() => setPalette(false)} onShortcuts={() => setShortcuts(true)} />
+        <ShortcutsDialog open={shortcuts} onClose={() => setShortcuts(false)} />
       </LayoutContext.Provider>
     </WorkspaceProvider>
   );

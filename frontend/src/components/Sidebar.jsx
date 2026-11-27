@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Archive, ChevronDown, ChevronsUpDown, FileText, Hash, Home, LogOut, Monitor, Moon, MoreHorizontal,
-  PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings, Sun, Trash2, X,
+  Keyboard, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings, Sun, Trash2, X,
 } from 'lucide-react';
 import {
   FolderDot, IconButton, Logo, Menu, MenuItem, MenuLabel, MenuSeparator, Tooltip,
 } from './ui';
 import FolderDialog from './FolderDialog';
+import { NOTE_DRAG_TYPE } from './NoteCard';
 import PromptDialog from './PromptDialog';
-import { foldersApi, tagsApi, errorMessage } from '../api/client';
+import { foldersApi, notesApi, tagsApi, errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLayout } from '../context/LayoutContext';
 import { useTheme } from '../context/ThemeContext';
@@ -64,9 +65,22 @@ function Section({ id, title, onAdd, addLabel, children, collapsed, onToggle }) 
 }
 
 // Folder/tag row: the menu sits beside the link (not inside it) so menu clicks never navigate.
-function Row({ to, count, onEdit, onDelete, children }) {
+// Folder rows also accept notes dragged from a list (`onDropNotes`).
+function Row({ to, count, onEdit, onDelete, onDropNotes, children }) {
+  const [over, setOver] = useState(false);
+  const accepts = (e) => onDropNotes && e.dataTransfer.types.includes(NOTE_DRAG_TYPE);
+  const drop = onDropNotes ? {
+    onDragOver: (e) => { if (accepts(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setOver(true); } },
+    onDragLeave: () => setOver(false),
+    onDrop: (e) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      setOver(false);
+      try { onDropNotes(JSON.parse(e.dataTransfer.getData(NOTE_DRAG_TYPE))); } catch { /* not ours */ }
+    },
+  } : {};
   return (
-    <div className="group/item relative">
+    <div className={`group/item relative rounded-control transition-shadow duration-100 ${over ? 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--accent-text)]' : ''}`} {...drop}>
       <NavLink to={to} className={(s) => `${rowCls(s)} pr-8`}>{children}</NavLink>
       <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs tabular-nums text-fg-3 transition-opacity group-hover/item:opacity-0 group-focus-within/item:opacity-0 [@media(hover:none)]:hidden">{count || ''}</span>
       <div className="absolute right-1 top-1/2 flex -translate-y-1/2 opacity-0 transition-opacity group-hover/item:opacity-100 group-focus-within/item:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
@@ -89,6 +103,7 @@ const THEMES = [
 
 function AccountMenu({ rail }) {
   const { user, logout, savePreferences } = useAuth();
+  const { openShortcuts } = useLayout();
   const { preference } = useTheme();
   const navigate = useNavigate();
   const initial = user?.name?.[0]?.toUpperCase();
@@ -121,6 +136,7 @@ function AccountMenu({ rail }) {
       ))}
       <MenuSeparator />
       <MenuItem icon={Settings} onClick={() => navigate('/settings')}>Settings</MenuItem>
+      <MenuItem icon={Keyboard} onClick={openShortcuts}>Keyboard shortcuts</MenuItem>
       <MenuItem icon={LogOut} onClick={logout}>Log out</MenuItem>
     </Menu>
   );
@@ -170,6 +186,15 @@ export default function Sidebar({ rail = false, onNavigate, onClose }) {
       toast('Tag deleted');
       if (location.pathname === `/tags/${tag.id}`) navigate('/notes');
     } catch (err) { toast(errorMessage(err), 'error'); }
+  };
+
+  const moveNotes = async (folder, ids) => {
+    const results = await Promise.allSettled(ids.map((id) => notesApi.update(id, { folderId: folder.id })));
+    const moved = results.filter((r) => r.status === 'fulfilled').length;
+    await refresh().catch(() => {});
+    window.dispatchEvent(new Event('ns:notes-changed'));
+    if (moved === ids.length) toast(`${moved === 1 ? 'Note' : `${moved} notes`} moved to ${folder.name}`);
+    else toast(`${moved} of ${ids.length} notes moved to ${folder.name}`, 'error');
   };
 
   const saveTag = async (name) => {
@@ -256,7 +281,7 @@ export default function Sidebar({ rail = false, onNavigate, onClose }) {
           )}
           {folders.map((f) => (
             <Row key={f.id} to={`/folders/${f.id}`} count={f.noteCount}
-              onEdit={() => setFolderDialog({ open: true, folder: f })} onDelete={() => deleteFolder(f)}>
+              onEdit={() => setFolderDialog({ open: true, folder: f })} onDelete={() => deleteFolder(f)} onDropNotes={(ids) => moveNotes(f, ids)}>
               <span className="flex w-4 shrink-0 justify-center"><FolderDot color={f.color} /></span>
               <span className="flex-1 truncate">{f.name}</span>
             </Row>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  Archive, ArchiveRestore, ArrowLeft, FileQuestion, History, MoreHorizontal, Pin, RotateCcw, Trash2,
+  Archive, ArchiveRestore, ArrowLeft, FileQuestion, History, Maximize2, Minimize2, MoreHorizontal, Pin, RotateCcw, Trash2,
 } from 'lucide-react';
 import RichEditor from '../components/editor/RichEditor';
 import Attachments, { ACCEPTED_TYPES, MAX_BYTES } from '../components/Attachments';
@@ -17,6 +17,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useNoteActions } from '../hooks/useNoteActions';
 import { useUI } from '../context/UIContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useLayout } from '../context/LayoutContext';
 import { formatDateTime, timeAgo } from '../utils/format';
 
 function SaveStatus({ status, error, onRetry }) {
@@ -36,6 +37,12 @@ function SaveStatus({ status, error, onRetry }) {
   );
 }
 
+// Words and reading time (at about 230 words a minute) for the meta line.
+function textStats(html) {
+  const words = (html || '').replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').split(/\s+/).filter(Boolean).length;
+  return { words, minutes: Math.max(1, Math.round(words / 230)) };
+}
+
 function Editor({ initial, onReplaced }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -52,6 +59,10 @@ function Editor({ initial, onReplaced }) {
   const onSaved = useCallback((saved) => setNote((n) => ({ ...n, updatedAt: saved.updatedAt })), []);
   const { status, error, schedule, flush, drain, getRevision, isClean } = useAutoSave(initial.id, initial.revision, onSaved);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [stats, setStats] = useState(() => textStats(initial.content));
+  const statsTimer = useRef(null);
+  const { focusMode, setFocusMode } = useLayout();
+  useEffect(() => () => { setFocusMode(false); clearTimeout(statsTimer.current); }, [setFocusMode]);
   // Edits left unsaved when a session ended. Only offered if the note hasn't changed since.
   const [draft, setDraft] = useState(() => {
     const saved = readDraft(initial.id);
@@ -81,7 +92,22 @@ function Editor({ initial, onReplaced }) {
   const onContent = useCallback((html) => {
     contentRef.current = html;
     schedule({ title: titleRef.current, content: html });
+    clearTimeout(statsTimer.current);
+    statsTimer.current = setTimeout(() => setStats(textStats(html)), 400);
   }, [schedule]);
+
+  // Ctrl/Cmd+S saves now (instead of the browser's "save page"); Ctrl/Cmd+. toggles focus mode, and
+  // Escape leaves it when no menu or dialog is open.
+  useEffect(() => {
+    const onKey = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); }
+      else if (mod && e.key === '.') { e.preventDefault(); setFocusMode((f) => !f); }
+      else if (e.key === 'Escape' && focusMode && !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) setFocusMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [flush, focusMode, setFocusMode]);
 
   const updateMeta = async (data, success) => {
     try {
@@ -174,6 +200,7 @@ function Editor({ initial, onReplaced }) {
       <TopBar
         hideNewNote
         hideSearchOnPhone
+        quiet={focusMode}
         leading={(
           <>
             <IconButton label="Back" icon={ArrowLeft} onClick={goBack} />
@@ -183,6 +210,8 @@ function Editor({ initial, onReplaced }) {
         actions={(
           <>
             <span className="mr-1.5"><SaveStatus status={status} error={error} onRetry={flush} /></span>
+            <IconButton label={focusMode ? 'Leave focus mode' : 'Focus mode'} shortcut="Ctrl ." icon={focusMode ? Minimize2 : Maximize2}
+              aria-pressed={focusMode} className="max-lg:hidden" onClick={() => setFocusMode((f) => !f)} />
             <IconButton label="Version history" icon={History} onClick={openHistory} />
             {!inTrash && (
               <>
@@ -242,6 +271,9 @@ function Editor({ initial, onReplaced }) {
           />
           <div className="mt-3 flex min-h-6 flex-wrap items-center gap-1.5 text-xs text-fg-3">
             <span title={`Created ${formatDateTime(note.createdAt)}`} className="mr-1">Edited {timeAgo(note.updatedAt)}</span>
+            <span className="mr-1 tabular-nums" aria-label={`${stats.words} words, about ${stats.minutes} minute read`}>
+              <span aria-hidden="true">· {stats.words.toLocaleString()} {stats.words === 1 ? 'word' : 'words'} · {stats.minutes} min read</span>
+            </span>
             <TagChips tags={note.tags} onRemove={inTrash ? null : (id) => updateMeta({ tagIds: note.tags.map((t) => t.id).filter((x) => x !== id) })} />
             {!inTrash && <TagPicker inline note={note} onChange={(tagIds) => updateMeta({ tagIds })} />}
           </div>

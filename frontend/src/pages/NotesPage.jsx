@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Archive, ArrowDownUp, FileText, Folder, Hash, LayoutGrid, List, ListFilter, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, X,
+  Archive, ArrowDownUp, FileText, Folder, Hash, LayoutGrid, List, ListChecks, ListFilter, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, X,
 } from 'lucide-react';
 import {
   Button, EmptyState, FolderDot, IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, NoteGridSkeleton, NoteListSkeleton, Notice, Tooltip,
@@ -15,6 +15,8 @@ import { useNoteActions } from '../hooks/useNoteActions';
 import { useCreateNote } from '../hooks/useCreateNote';
 import { useAuth, useNotesView } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
+import { useNoteSelection } from '../hooks/useNoteSelection';
+import BulkBar from '../components/BulkBar';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { groupByRecency } from '../utils/format';
 
@@ -171,6 +173,14 @@ export default function NotesPage({ kind }) {
   }, [hasMore, loadMore, notes]);
 
   const actions = useNoteActions(load);
+  const { selection, ids: selectedIds, active: selecting, setMode: setSelectMode, clear: clearSelection, selectAll } =
+    useNoteSelection(notes, `${location.pathname}|${filter.folderId}|${filter.tagId}|${sort}|${q}`);
+
+  // Notes moved by dragging them onto a sidebar folder.
+  useEffect(() => {
+    window.addEventListener('ns:notes-changed', load);
+    return () => window.removeEventListener('ns:notes-changed', load);
+  }, [load]);
 
   const emptyTrash = async () => {
     const ok = await confirm({
@@ -301,6 +311,12 @@ export default function NotesPage({ kind }) {
                 {Object.entries(SORTS).map(([k, v]) => <MenuItem key={k} checked={sort === k} onClick={() => setSort(k)}>{v}</MenuItem>)}
               </Menu>
             )}
+            {notes?.length > 0 && (
+              <Button variant="ghost" size="sm" icon={ListChecks} aria-pressed={selecting} aria-label="Select notes" onClick={() => (selecting ? clearSelection() : setSelectMode(true))}
+                className={selecting ? '!bg-surface-2 !text-fg' : ''}>
+                <span className="max-sm:hidden">Select</span>
+              </Button>
+            )}
             <ViewToggle value={view} onChange={changeView} />
             {kind === 'trash' && notes?.length > 0 && (
               <Button size="sm" icon={Trash2} className="!text-danger-text" onClick={emptyTrash}>Empty Trash</Button>
@@ -352,13 +368,13 @@ export default function NotesPage({ kind }) {
             {pinnedNotes.length > 0 && (
               <section aria-labelledby="pinned-heading">
                 <h2 id="pinned-heading" className="label-section mb-2.5">Pinned</h2>
-                <Collection notes={pinnedNotes} actions={actions} view={kind} query={highlight} />
+                <Collection notes={pinnedNotes} actions={actions} view={kind} query={highlight} selection={selection} />
               </section>
             )}
             {sections.filter((s) => s.items.length).map((s) => (
               <section key={s.label ?? 'notes'} aria-label={s.label ?? undefined}>
                 {s.label && <h2 className="label-section mb-2.5">{s.label}</h2>}
-                <Collection notes={s.items} actions={actions} view={kind} query={highlight} />
+                <Collection notes={s.items} actions={actions} view={kind} query={highlight} selection={selection} />
               </section>
             ))}
             {hasMore && (
@@ -367,6 +383,10 @@ export default function NotesPage({ kind }) {
               </div>
             )}
           </div>
+        )}
+
+        {selecting && notes && (
+          <BulkBar notes={notes} ids={selectedIds} kind={kind} onClear={clearSelection} onSelectAll={selectAll} onDone={load} />
         )}
 
         {folder && <FolderDialog open={editFolder} folder={folder} onClose={() => setEditFolder(false)} />}

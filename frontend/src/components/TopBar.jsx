@@ -30,12 +30,12 @@ export function Breadcrumbs({ crumbs }) {
 
 // The consistent header of every app screen: navigation context on the left, contextual actions on
 // the right. On phones it also holds the drawer button; global search and new-note are always here.
-export default function TopBar({ crumbs, leading, actions, newNote = {}, hideNewNote = false, hideSearchOnPhone = false }) {
+export default function TopBar({ crumbs, leading, actions, newNote = {}, hideNewNote = false, hideSearchOnPhone = false, quiet = false }) {
   const { openDrawer, openPalette } = useLayout();
   const { createNote, creating } = useCreateNote();
 
   return (
-    <header className="ns-topbar sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-transparent bg-canvas px-2 transition-colors duration-150 sm:px-3 lg:px-4">
+    <header className={`ns-topbar sticky top-0 z-30 flex h-12 items-center gap-1 border-b border-transparent bg-canvas px-2 transition-[opacity,border-color] duration-300 sm:px-3 lg:px-4 ${quiet ? 'opacity-35 hover:opacity-100 focus-within:opacity-100' : ''}`}>
       <IconButton label="Open menu" icon={MenuIcon} iconSize={18} className="lg:hidden" onClick={openDrawer} />
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {leading}

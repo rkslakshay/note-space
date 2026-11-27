@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CheckSquare, FolderPlus, NotebookPen, Paperclip, Pin, Plus, Search } from 'lucide-react';
+import {
+  Archive, ArrowRight, CheckSquare, FileText, Folder, FolderPlus, Hash, NotebookPen, Paperclip, Pin, Plus, Search, Trash2,
+} from 'lucide-react';
 import {
   Button, EmptyState, FolderDot, NoteListSkeleton, Notice,
 } from '../components/ui';
@@ -28,7 +30,7 @@ function SectionHeading({ title, to }) {
     <div className="mb-2 flex items-center justify-between">
       <h2 className="label-section">{title}</h2>
       {to && (
-        <Link to={to} className="group/link flex items-center gap-1 rounded text-[12.5px] text-fg-3 transition-colors hover:text-fg">
+        <Link to={to} className="group/link -my-1 flex items-center gap-1 rounded py-1 text-[12.5px] text-fg-3 transition-colors hover:text-fg">
           View all <ArrowRight size={12} className="transition-transform duration-150 group-hover/link:translate-x-0.5" aria-hidden="true" />
         </Link>
       )}
@@ -60,6 +62,39 @@ function ContinueCard({ note }) {
         Open note <ArrowRight size={13} className="transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
       </span>
     </Link>
+  );
+}
+
+// Counts at a glance; each tile with a page of its own links to it.
+function Overview({ stats }) {
+  const tiles = [
+    { icon: FileText, label: 'Notes', value: stats.notes, to: '/notes' },
+    { icon: Pin, label: 'Pinned', value: stats.pinned, to: '/pinned' },
+    { icon: Folder, label: 'Folders', value: stats.folders },
+    { icon: Hash, label: 'Tags', value: stats.tags },
+    { icon: Archive, label: 'Archived', value: stats.archived, to: '/archive' },
+    { icon: Trash2, label: 'In Trash', value: stats.trash, to: '/trash' },
+  ];
+  return (
+    <section aria-label="Overview" className="mt-8">
+      <ul className="grid grid-cols-3 gap-px overflow-hidden rounded-card border border-line bg-line sm:grid-cols-6">
+        {tiles.map(({ icon: Icon, label, value, to }) => {
+          const body = (
+            <>
+              <span className="flex items-center gap-1.5 text-xs text-fg-3"><Icon size={13} aria-hidden="true" />{label}</span>
+              <span className="mt-1 block font-serif text-[26px] leading-none tabular-nums text-fg">{value}</span>
+            </>
+          );
+          return (
+            <li key={label} className="bg-surface">
+              {to
+                ? <Link to={to} className="block h-full px-4 py-3.5 transition-colors duration-100 hover:bg-surface-2 focus-visible:outline-offset-[-2px]" aria-label={`${label}: ${value}`}>{body}</Link>
+                : <div className="h-full px-4 py-3.5">{body}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -140,6 +175,8 @@ export default function Dashboard() {
           </div>
         )}
 
+        {data && !isEmpty && <Overview stats={data.stats} />}
+
         {isEmpty && (
           <EmptyState icon={NotebookPen} title="Your space is ready"
             message="Capture ideas, checklists and meeting notes. Everything saves automatically as you type."
@@ -147,7 +184,7 @@ export default function Dashboard() {
         )}
 
         {data && !isEmpty && (
-          <div className="mt-9 grid gap-x-12 gap-y-9 lg:grid-cols-[minmax(0,1fr)_240px]">
+          <div className="mt-8 grid gap-x-12 gap-y-9 lg:grid-cols-[minmax(0,1fr)_240px]">
             <div className="min-w-0 space-y-8">
               {latest
                 ? <ContinueCard note={latest} />

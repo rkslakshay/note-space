@@ -29,7 +29,7 @@ export function TagBadge({ name, onRemove }) {
       <span className="truncate">{name}</span>
       {onRemove && (
         <button type="button" onClick={onRemove} aria-label={`Remove tag ${name}`}
-          className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg">
+          className="relative ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-fg-3 transition-colors before:absolute before:-inset-1 before:content-[''] hover:bg-surface-3 hover:text-fg">
           <X size={11} />
         </button>
       )}

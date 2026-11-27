@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, Download, LayoutGrid, List, Monitor, Moon, Sun, Trash2,
@@ -17,9 +17,9 @@ import { passwordStrength, passwordTooLong } from '../utils/password';
 
 function Section({ id, title, description, children }) {
   return (
-    <section aria-labelledby={id} className="grid gap-x-10 gap-y-4 border-t border-line py-8 md:grid-cols-[200px_minmax(0,1fr)]">
+    <section id={`section-${id}`} aria-labelledby={id} className="grid scroll-mt-28 gap-x-10 gap-y-4 border-t border-line py-8 first:border-t-0 first:pt-2 md:grid-cols-[180px_minmax(0,1fr)] lg:scroll-mt-16">
       <div>
-        <h2 id={id} className="title-note text-lg">{title}</h2>
+        <h2 id={id} tabIndex={-1} className="title-note text-lg outline-none">{title}</h2>
         {description && <p className="mt-1 text-[13px] leading-relaxed text-fg-3">{description}</p>}
       </div>
       <div className="min-w-0 max-w-[440px]">{children}</div>
@@ -194,7 +194,7 @@ function PreferencesSection() {
   const { preference } = useTheme();
   const notesView = useNotesView();
   return (
-    <Section id="preferences" title="Preferences" description="Saved to your account, so they follow you to other devices.">
+    <Section id="appearance" title="Appearance" description="Saved to your account, so they follow you to other devices.">
       <div className="space-y-5">
         <Segmented name="theme" label="Theme" options={THEMES} value={preference} onChange={(theme) => savePreferences({ theme })} />
         <Segmented name="notes-view" label="Notes display" options={VIEWS} value={notesView}
@@ -324,18 +324,74 @@ function DeleteSection() {
   );
 }
 
+// The settings sections, in order. A new area (e.g. security, connected accounts) is one more entry:
+// the navigation and its scroll tracking pick it up.
+const SECTIONS = [
+  { id: 'profile', label: 'Profile', Component: ProfileSection },
+  { id: 'password', label: 'Password', Component: PasswordSection },
+  { id: 'appearance', label: 'Appearance', Component: PreferencesSection },
+  { id: 'export', label: 'Your data', Component: ExportSection },
+  { id: 'delete-account', label: 'Delete account', Component: DeleteSection },
+];
+
+// Highlights the section being read and jumps to a section on click.
+function useActiveSection() {
+  const [active, setActive] = useState(SECTIONS[0].id);
+  const visible = useRef(new Map());
+  useEffect(() => {
+    const root = document.getElementById('main');
+    const observer = new IntersectionObserver((entries) => {
+      for (const e of entries) visible.current.set(e.target.id.replace('section-', ''), e.isIntersecting);
+      const first = SECTIONS.find((s) => visible.current.get(s.id));
+      if (first) setActive(first.id);
+    }, { root, rootMargin: '-15% 0px -55% 0px' });
+    SECTIONS.forEach((s) => { const el = document.getElementById(`section-${s.id}`); if (el) observer.observe(el); });
+    return () => observer.disconnect();
+  }, []);
+  const go = (id) => {
+    setActive(id);
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById(`section-${id}`)?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+    document.getElementById(id)?.focus({ preventScroll: true });
+  };
+  return [active, go];
+}
+
+function SectionNav({ active, onGo }) {
+  const link = (s, extra) => (
+    <a key={s.id} href={`#section-${s.id}`} aria-current={active === s.id ? 'true' : undefined}
+      onClick={(e) => { e.preventDefault(); onGo(s.id); }}
+      className={`whitespace-nowrap rounded-control text-[13px] transition-colors duration-100 ${active === s.id ? 'bg-surface-2 font-medium text-fg' : 'text-fg-3 hover:text-fg'} ${extra}`}>
+      {s.label}
+    </a>
+  );
+  return (
+    <>
+      {/* Phones and tablets: a row of section links that stays under the top bar. */}
+      <nav aria-label="Settings sections" className="no-scrollbar sticky top-12 z-20 -mx-4 mb-4 flex gap-1 overflow-x-auto border-b border-line bg-canvas px-4 py-2 sm:-mx-8 sm:px-8 lg:hidden">
+        {SECTIONS.map((s) => link(s, 'px-3 py-1.5'))}
+      </nav>
+      <nav aria-label="Settings sections" className="sticky top-20 hidden self-start lg:block">
+        <ul className="space-y-0.5">{SECTIONS.map((s) => <li key={s.id}>{link(s, 'block px-3 py-1.5')}</li>)}</ul>
+      </nav>
+    </>
+  );
+}
+
 export default function SettingsPage() {
   useDocumentTitle('Settings');
+  const [active, go] = useActiveSection();
   return (
     <>
       <TopBar crumbs={[{ label: 'Home', to: '/' }, { label: 'Settings' }]} hideNewNote />
-      <div className="mx-auto max-w-[800px] px-4 pb-16 pt-3 sm:px-8 lg:pt-5">
-        <h1 className="title-page mb-7">Settings</h1>
-        <ProfileSection />
-        <PasswordSection />
-        <PreferencesSection />
-        <ExportSection />
-        <DeleteSection />
+      <div className="mx-auto max-w-[1000px] px-4 pb-16 pt-3 sm:px-8 lg:pt-5">
+        <h1 className="title-page mb-4 lg:mb-8">Settings</h1>
+        <div className="lg:grid lg:grid-cols-[170px_minmax(0,1fr)] lg:gap-10">
+          <SectionNav active={active} onGo={go} />
+          <div className="min-w-0">
+            {SECTIONS.map(({ id, Component }) => <Component key={id} />)}
+          </div>
+        </div>
       </div>
     </>
   );
