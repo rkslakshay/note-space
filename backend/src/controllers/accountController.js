@@ -3,10 +3,12 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { HttpError } from '../lib/httpError.js';
 import { removeFiles } from '../services/noteService.js';
-import { clearSession, publicUser, setSession, toPublicUser } from './authController.js';
+import { clearSession, publicUser, toPublicUser } from './authController.js';
+import { startSession } from '../middleware/auth.js';
+import { recordEvent } from '../services/security.js';
 
 // Returns the user's current hash once `password` has been verified against it.
-async function verifyPassword(userId, password, field) {
+export async function verifyPassword(userId, password, field) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
   if (!user) throw new HttpError(401, 'Session expired, please log in again');
   if (!(await bcrypt.compare(password, user.passwordHash))) {
@@ -52,7 +54,10 @@ export async function changePassword(req, res) {
     }
     throw err;
   }
-  setSession(res, req.userId, user.tokenVersion);
+  // Every other session died with the token version; mark them ended in the session list too.
+  await prisma.userSession.updateMany({ where: { userId: req.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  await startSession(req, res, { id: req.userId, tokenVersion: user.tokenVersion });
+  await recordEvent(req.userId, 'password_changed', req);
   res.json({ ok: true });
 }
 

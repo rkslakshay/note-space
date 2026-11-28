@@ -328,7 +328,7 @@ const oldOrphan = `${alice.id}/${crypto.randomUUID()}.png`;
 const newOrphan = `${alice.id}/${crypto.randomUUID()}.png`;
 for (const key of [oldOrphan, newOrphan]) await fake.control({ put: { key, data: PNG().toString('base64'), type: 'image/png' } });
 await fake.control({ age: { key: oldOrphan, ms: 25 * 60 * 60 * 1000 } });
-await prisma.$executeRaw`INSERT INTO "RateLimit" ("key", "count", "resetAt") VALUES (${`test-expired:${stamp}`}, 1, now() - interval '1 hour')`;
+await prisma.$executeRaw`INSERT INTO "RateLimit" ("key", "count", "resetAt") VALUES (${`test-expired:${stamp}`}, 1, (now() AT TIME ZONE 'UTC') - interval '1 hour')`;
 r = await fetch(`${A}/cron/maintenance`, { headers: { authorization: `Bearer ${CRON_SECRET}` } });
 const report = await r.json();
 ok(r.status === 200 && report.orphansRemoved >= 1 && report.expiredLimitsPurged >= 1, `maintenance reports its work (${JSON.stringify(report)})`);

@@ -23,6 +23,28 @@ export const attachmentUrl = (id, download = false) => `/api/attachments/${id}/f
 // The server's per-field detail for a validation failure, if any: { field, message }.
 export const fieldError = (err) => err?.response?.data?.details?.[0];
 
+// Second step of a two-step sign-in (the pending login is identified by an httpOnly cookie).
+export const mfaApi = {
+  verify: (body) => api.post('/auth/mfa/verify', body).then((r) => r.data),
+  resend: () => api.post('/auth/mfa/resend').then((r) => r.data),
+};
+
+export const securityApi = {
+  overview: () => api.get('/account/security').then((r) => r.data.security),
+  sendVerification: () => api.post('/account/email/verification').then((r) => r.data),
+  verifyEmail: (code) => api.post('/account/email/verify', { code }).then((r) => r.data.user),
+  startEmailChange: (newEmail, password) => api.post('/account/email/change', { newEmail, password }).then((r) => r.data),
+  confirmEmailChange: (code) => api.post('/account/email/change/confirm', { code }).then((r) => r.data.user),
+  challenge: (action, password) => api.post('/account/security/challenge', { action, password }).then((r) => r.data),
+  enableMfa: (code) => api.post('/account/mfa/enable', { code }).then((r) => r.data.recoveryCodes),
+  disableMfa: (body) => api.post('/account/mfa/disable', body),
+  regenerateCodes: (code) => api.post('/account/mfa/recovery-codes', { code }).then((r) => r.data.recoveryCodes),
+  sessions: () => api.get('/account/sessions').then((r) => r.data.sessions),
+  endSession: (id) => api.delete(`/account/sessions/${id}`).then((r) => r.data),
+  endOtherSessions: () => api.post('/account/sessions/revoke-others'),
+  events: () => api.get('/account/security/events').then((r) => r.data.events),
+};
+
 export const accountApi = {
   updateProfile: (data) => api.patch('/account/profile', data).then((r) => r.data.user),
   updatePreferences: (data) => api.patch('/account/preferences', data).then((r) => r.data.user),

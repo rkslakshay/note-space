@@ -7,6 +7,8 @@ import {
   Button, DialogFooter, DialogHeader, Field, Modal, Notice, PasswordInput, Segmented,
 } from '../components/ui';
 import TopBar from '../components/TopBar';
+import { ReadOnlyRow, Section } from '../components/settings/SettingsSection';
+import SecuritySection from '../components/settings/SecuritySection';
 import { accountApi, errorMessage, fieldError } from '../api/client';
 import { useAuth, useNotesView } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -14,27 +16,6 @@ import { useUI } from '../context/UIContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatBytes } from '../utils/format';
 import { passwordStrength, passwordTooLong } from '../utils/password';
-
-function Section({ id, title, description, children }) {
-  return (
-    <section id={`section-${id}`} aria-labelledby={id} className="grid scroll-mt-28 gap-x-10 gap-y-4 border-t border-line py-8 first:border-t-0 first:pt-2 md:grid-cols-[180px_minmax(0,1fr)] lg:scroll-mt-16">
-      <div>
-        <h2 id={id} tabIndex={-1} className="title-note text-lg outline-none">{title}</h2>
-        {description && <p className="mt-1 text-[13px] leading-relaxed text-fg-3">{description}</p>}
-      </div>
-      <div className="min-w-0 max-w-[440px]">{children}</div>
-    </section>
-  );
-}
-
-function ReadOnlyRow({ label, children }) {
-  return (
-    <div>
-      <p className="mb-1 text-[13px] font-medium text-fg-2">{label}</p>
-      <p className="break-words text-sm text-fg">{children}</p>
-    </div>
-  );
-}
 
 function ProfileSection() {
   const { user, setUser } = useAuth();
@@ -329,6 +310,7 @@ function DeleteSection() {
 const SECTIONS = [
   { id: 'profile', label: 'Profile', Component: ProfileSection },
   { id: 'password', label: 'Password', Component: PasswordSection },
+  { id: 'security', label: 'Security', Component: SecuritySection },
   { id: 'appearance', label: 'Appearance', Component: PreferencesSection },
   { id: 'export', label: 'Your data', Component: ExportSection },
   { id: 'delete-account', label: 'Delete account', Component: DeleteSection },

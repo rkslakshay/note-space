@@ -17,6 +17,7 @@
     "test:versions": "node tests/versions.test.mjs",
     "test:account": "node tests/account.test.mjs",
     "test:serverless": "node tests/serverless.test.mjs",
+    "test:mfa": "node tests/mfa.test.mjs",
     "storage:setup": "node scripts/storage-setup.mjs",
     "cleanup:orphan-files": "node scripts/cleanup-orphan-files.mjs"
   },

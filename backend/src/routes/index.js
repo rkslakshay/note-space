@@ -18,6 +18,7 @@ import { getDashboard } from '../controllers/dashboardController.js';
 import * as versions from '../controllers/versionsController.js';
 import * as account from '../controllers/accountController.js';
 import * as dataExport from '../controllers/exportController.js';
+import * as security from '../controllers/securityController.js';
 
 const id = z.string().uuid('Invalid id');
 const email = z.string().trim().toLowerCase().email('Enter a valid email address').max(255);
@@ -85,6 +86,17 @@ const schemas = {
     size: z.number().int().min(1, 'The file is empty').max(config.maxUploadBytes, 'File is too large (max 10 MB)'),
   }),
   uploadComplete: z.object({ token: z.string().min(1).max(4000) }),
+  code: z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }),
+  loginCode: z.union([
+    z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }),
+    z.object({ recoveryCode: z.string().trim().min(10, 'Enter a recovery code').max(20) }),
+  ], { error: 'Enter the 6-digit code or a recovery code' }),
+  emailChange: z.object({ newEmail: email, password: existingPassword }),
+  securityChallenge: z.object({ action: z.enum(['mfa_enable', 'mfa_disable', 'recovery_codes']), password: existingPassword }),
+  mfaDisable: z.union([
+    z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }),
+    z.object({ password: existingPassword, recoveryCode: z.string().trim().min(10).max(20) }),
+  ], { error: 'Enter the emailed code, or your password and a recovery code' }),
 };
 
 const byId = validate(schemas.params, 'params');
@@ -93,6 +105,10 @@ const router = Router();
 router.post('/auth/register', rateLimit({ name: 'register' }), validate(schemas.register), auth.register);
 router.post('/auth/login', rateLimit({ name: 'login' }), validate(schemas.login), auth.login);
 router.post('/auth/logout', auth.logout);
+router.get('/auth/features', auth.features);
+// Second step of a two-step sign-in. Limited per IP; each challenge also allows only 5 tries.
+router.post('/auth/mfa/verify', rateLimit({ name: 'mfa' }), validate(schemas.loginCode), auth.verifyLoginCode);
+router.post('/auth/mfa/resend', rateLimit({ name: 'mfa' }), auth.resendLoginCode);
 
 // Daily housekeeping, called by Vercel Cron with "Authorization: Bearer <CRON_SECRET>". Disabled
 // unless CRON_SECRET is set.
@@ -124,6 +140,22 @@ router.patch('/account/preferences', validate(schemas.preferences), account.upda
 router.post('/account/password', passwordAttempts, validate(schemas.changePassword), account.changePassword);
 router.delete('/account', passwordAttempts, validate(schemas.deleteAccount), account.deleteAccount);
 router.get('/account/export/summary', dataExport.exportSummary);
+
+// Security. Each emailed code costs a send, so sends are limited per account as well.
+const mailSends = rateLimit({ name: 'mail-send', windowMs: 60 * 60 * 1000, max: 10, key: (req) => req.userId, message: 'Too many emails sent. Please try again later.' });
+router.get('/account/security', security.securityOverview);
+router.post('/account/email/verification', mailSends, security.sendVerificationCode);
+router.post('/account/email/verify', passwordAttempts, validate(schemas.code), security.verifyEmail);
+router.post('/account/email/change', passwordAttempts, mailSends, validate(schemas.emailChange), security.startEmailChange);
+router.post('/account/email/change/confirm', passwordAttempts, validate(schemas.code), security.confirmEmailChange);
+router.post('/account/security/challenge', passwordAttempts, mailSends, validate(schemas.securityChallenge), security.startSecurityChallenge);
+router.post('/account/mfa/enable', passwordAttempts, validate(schemas.code), security.enableMfa);
+router.post('/account/mfa/disable', passwordAttempts, validate(schemas.mfaDisable), security.disableMfa);
+router.post('/account/mfa/recovery-codes', passwordAttempts, validate(schemas.code), security.regenerateRecoveryCodes);
+router.get('/account/sessions', security.listSessions);
+router.post('/account/sessions/revoke-others', security.endOtherSessions);
+router.delete('/account/sessions/:id', validate(z.object({ id: z.string().uuid('Invalid id') }), 'params'), security.endSession);
+router.get('/account/security/events', security.listEvents);
 router.get('/account/export', dataExport.exportLimit, dataExport.downloadExport);
 
 router.get('/notes', validate(schemas.noteQuery, 'query'), notes.listNotes);

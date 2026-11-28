@@ -116,7 +116,7 @@ function PinnedLink({ note }) {
 }
 
 export default function Dashboard() {
-  const { user } = useAuth();
+  const { user, features } = useAuth();
   const { openPalette } = useLayout();
   const { folders } = useWorkspace();
   const { createNote, creating } = useCreateNote();
@@ -163,6 +163,12 @@ export default function Dashboard() {
           <Button variant="ghost" size="sm" icon={CheckSquare} disabled={creating} onClick={() => createNote({ content: EMPTY_CHECKLIST })}>Checklist</Button>
           <Button variant="ghost" size="sm" icon={FolderPlus} onClick={() => setFolderOpen(true)}>Folder</Button>
         </div>
+
+        {user && !user.emailVerified && features.emailDelivery && (
+          <Notice tone="warning" className="mt-6" action={<Link to="/verify-email" className="btn btn-secondary btn-sm">Verify email</Link>}>
+            Confirm your email address to protect your account.
+          </Notice>
+        )}
 
         {error && (
           <Notice className="mt-6" action={<Button size="sm" onClick={load}>Try again</Button>}>{error}</Notice>

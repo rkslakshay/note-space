@@ -61,16 +61,16 @@ function databaseStore() {
     async hit(key, windowMs) {
       const [row] = await prisma.$queryRaw`
         INSERT INTO "RateLimit" ("key", "count", "resetAt")
-        VALUES (${key}, 1, now() + ${windowMs}::int * interval '1 millisecond')
+        VALUES (${key}, 1, (now() AT TIME ZONE 'UTC') + ${windowMs}::int * interval '1 millisecond')
         ON CONFLICT ("key") DO UPDATE SET
-          "count" = CASE WHEN "RateLimit"."resetAt" < now() THEN 1 ELSE "RateLimit"."count" + 1 END,
-          "resetAt" = CASE WHEN "RateLimit"."resetAt" < now() THEN EXCLUDED."resetAt" ELSE "RateLimit"."resetAt" END
+          "count" = CASE WHEN "RateLimit"."resetAt" < (now() AT TIME ZONE 'UTC') THEN 1 ELSE "RateLimit"."count" + 1 END,
+          "resetAt" = CASE WHEN "RateLimit"."resetAt" < (now() AT TIME ZONE 'UTC') THEN EXCLUDED."resetAt" ELSE "RateLimit"."resetAt" END
         RETURNING "count", "resetAt"`;
       return { count: row.count, resetAt: row.resetAt.getTime() };
     },
     async peek(key) {
       const [row] = await prisma.$queryRaw`
-        SELECT "count", "resetAt" FROM "RateLimit" WHERE "key" = ${key} AND "resetAt" >= now()`;
+        SELECT "count", "resetAt" FROM "RateLimit" WHERE "key" = ${key} AND "resetAt" >= (now() AT TIME ZONE 'UTC')`;
       return row ? { count: row.count, resetAt: row.resetAt.getTime() } : null;
     },
     async clear(key) {
@@ -80,19 +80,19 @@ function databaseStore() {
     async acquire(key, ttlMs) {
       const rows = await prisma.$queryRaw`
         INSERT INTO "RateLimit" ("key", "count", "resetAt")
-        VALUES (${key}, 1, now() + ${ttlMs}::int * interval '1 millisecond')
+        VALUES (${key}, 1, (now() AT TIME ZONE 'UTC') + ${ttlMs}::int * interval '1 millisecond')
         ON CONFLICT ("key") DO UPDATE SET "count" = 1, "resetAt" = EXCLUDED."resetAt"
-          WHERE "RateLimit"."resetAt" < now()
+          WHERE "RateLimit"."resetAt" < (now() AT TIME ZONE 'UTC')
         RETURNING "key"`;
       return rows.length > 0;
     },
     async countActive(prefix) {
       const [{ n }] = await prisma.$queryRaw`
-        SELECT count(*)::int AS n FROM "RateLimit" WHERE starts_with("key", ${prefix}) AND "resetAt" >= now()`;
+        SELECT count(*)::int AS n FROM "RateLimit" WHERE starts_with("key", ${prefix}) AND "resetAt" >= (now() AT TIME ZONE 'UTC')`;
       return n;
     },
     async purge() {
-      return prisma.$executeRaw`DELETE FROM "RateLimit" WHERE "resetAt" < now()`;
+      return prisma.$executeRaw`DELETE FROM "RateLimit" WHERE "resetAt" < (now() AT TIME ZONE 'UTC')`;
     },
   };
 }

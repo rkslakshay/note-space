@@ -67,6 +67,18 @@ if (isServerless && rateLimitStore !== 'database') {
 }
 if (env.CRON_SECRET && env.CRON_SECRET.length < 16) fail('CRON_SECRET must be at least 16 characters.');
 
+// Email (verification codes, sign-in codes): "mailjet" sends for real; "console" (development only)
+// prints messages to the server log; "outbox" (tests only) writes them to MAIL_OUTBOX_DIR; "none"
+// turns email features off. Production never prints or files codes.
+const mailDriver = env.MAIL_DRIVER || (isProd ? 'none' : 'console');
+if (!['mailjet', 'console', 'outbox', 'none'].includes(mailDriver)) fail('MAIL_DRIVER must be "mailjet", "console", "outbox" or "none".');
+if (isProd && (mailDriver === 'console' || mailDriver === 'outbox')) fail(`MAIL_DRIVER=${mailDriver} would expose sign-in codes; it is for development and tests only.`);
+if (mailDriver === 'mailjet') {
+  for (const key of ['MAILJET_API_KEY', 'MAILJET_API_SECRET', 'MAIL_FROM_EMAIL']) if (!env[key]) fail(`MAIL_DRIVER=mailjet needs ${key}.`);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MAIL_FROM_EMAIL)) fail('MAIL_FROM_EMAIL must be an email address (a sender validated in Mailjet).');
+}
+if (mailDriver === 'outbox' && !env.MAIL_OUTBOX_DIR) fail('MAIL_DRIVER=outbox needs MAIL_OUTBOX_DIR.');
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resolveDir = (value, fallback) => (value ? path.resolve(root, value) : fallback);
 
@@ -84,6 +96,15 @@ export const config = {
   exportRateLimit: num('EXPORT_RATE_LIMIT', 10, { min: 1 }), // data exports per user per hour
   exportMaxBytes: num('EXPORT_MAX_MB', 3072, { min: 1 }) * 1024 * 1024, // largest export served (estimated)
   rateLimitStore,
+  mail: {
+    driver: mailDriver,
+    mailjetKey: env.MAILJET_API_KEY,
+    mailjetSecret: env.MAILJET_API_SECRET,
+    mailjetUrl: (env.MAILJET_API_URL || 'https://api.mailjet.com').replace(/\/$/, ''),
+    fromEmail: env.MAIL_FROM_EMAIL,
+    fromName: env.MAIL_FROM_NAME || 'NoteSpace',
+    outboxDir: env.MAIL_OUTBOX_DIR,
+  },
   cronSecret: env.CRON_SECRET || null,
   storage: {
     driver: storageDriver,

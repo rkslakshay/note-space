@@ -11,6 +11,8 @@ import NotesPage from './pages/NotesPage';
 // The editor (Tiptap) is the heaviest part of the bundle; load it on demand.
 const NotePage = lazy(() => import('./pages/NotePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const MfaPage = lazy(() => import('./pages/MfaPage'));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage'));
 // Public pages are separate chunks: the app doesn't download them, and they don't download the app's pages.
 const Landing = lazy(() => import('./pages/Landing'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
@@ -48,6 +50,8 @@ export default function App() {
       <Route path="/privacy" element={publicPage(<LegalPage doc="privacy" />)} />
       <Route path="/terms" element={publicPage(<LegalPage doc="terms" />)} />
       <Route path="/login" element={<GuestOnly><AuthPage mode="login" /></GuestOnly>} />
+      <Route path="/login/verify" element={<GuestOnly>{publicPage(<MfaPage />)}</GuestOnly>} />
+      <Route path="/verify-email" element={<RequireAuth>{publicPage(<VerifyEmailPage />)}</RequireAuth>} />
       <Route path="/register" element={<GuestOnly><AuthPage mode="register" /></GuestOnly>} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
         <Route index element={<Dashboard />} />

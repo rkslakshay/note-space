@@ -17,6 +17,10 @@ model User {
   // Preferences; NULL means "never chosen", so the device's own setting stays in effect.
   theme        String?      @db.VarChar(10)
   notesView    String?      @db.VarChar(10)
+  // Set once the address has been confirmed with a code; cleared when the address changes.
+  emailVerifiedAt DateTime?
+  // Email one-time codes as a second step at login (needs a verified email).
+  mfaEnabled   Boolean      @default(false)
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   notes        Note[]
@@ -24,6 +28,10 @@ model User {
   tags         Tag[]
   attachments  Attachment[]
   noteVersions NoteVersion[]
+  authChallenges AuthChallenge[]
+  recoveryCodes  RecoveryCode[]
+  sessions       UserSession[]
+  securityEvents SecurityEvent[]
 }
 
 model Folder {
@@ -135,4 +143,65 @@ model NoteVersion {
 
   @@index([noteId, createdAt])
   @@index([userId])
+}
+
+// One-time email codes: verifying an address, the second login step, and confirming sensitive changes.
+// Only an HMAC of the code (bound to the challenge id) is stored. A login challenge is also bound to the
+// browser that passed the password step (secretHash, from an httpOnly cookie).
+model AuthChallenge {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    String    @db.VarChar(24)
+  email      String    @db.VarChar(255)
+  codeHash   String    @db.VarChar(64)
+  secretHash String?   @db.VarChar(64)
+  attempts   Int       @default(0)
+  sends      Int       @default(1)
+  lastSentAt DateTime  @default(now())
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+}
+
+// Single-use recovery codes for when email codes can't be received. Stored as HMACs only.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @unique @db.VarChar(64)
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Signed-in sessions (id = the JWT's jti), so they can be listed and revoked one by one.
+model UserSession {
+  id         String    @id
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent  String    @default("") @db.VarChar(200)
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// Security history shown to the user. Never holds passwords, codes or tokens.
+model SecurityEvent {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   @db.VarChar(40)
+  userAgent String   @default("") @db.VarChar(200)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }

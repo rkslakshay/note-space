@@ -38,6 +38,9 @@ The frontend has no environment variables: it always calls the API at the relati
 | `TRUST_PROXY` | no | Number of reverse proxies in front of the app (default `0`). Set `1` behind nginx/Caddy/a load balancer so rate limiting sees real client IPs. Leave `0` if clients connect directly, or clients could fake their IP |
 | `AUTH_RATE_LIMIT` | no | Login/register attempts per IP per 15 minutes, and password checks (change password, delete account) per user per 15 minutes (default `20`) |
 | `LOGIN_ACCOUNT_LIMIT` | no | Login attempts per account (email) per 15 minutes, from any number of IPs; a successful login resets it (default `10`) |
+| `MAIL_DRIVER` | no | `mailjet`, `console` (development: emails printed in the server terminal), `none` (email features off). Defaults: `console` in development, `none` in production. Production refuses `console` and the test-only `outbox` |
+| `MAILJET_API_KEY`, `MAILJET_API_SECRET` | with Mailjet | API key pair from Mailjet (server-side only) |
+| `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | with Mailjet | A sender address validated in Mailjet, and the name shown (default `NoteSpace`) |
 | `EXPORT_RATE_LIMIT` | no | Data exports per user per hour (default `10`) |
 | `UPLOAD_QUOTA_MB` | no | Attachment storage per user (default `500`) |
 | `VERSION_RETENTION` | no | Versions kept per note; older ones are deleted when a new one is saved (default `50`) |
@@ -175,6 +178,37 @@ NoteSpace has not been deployed anywhere by this repository's tooling; these are
 
 On every later release: back up, deploy the code, `npx prisma migrate deploy`, restart, check `/api/health`.
 
+## Email, verification and two-step sign-in
+
+**What users get.** New accounts are asked to confirm their address with a 6-digit code (the app works meanwhile; a reminder stays on the dashboard). In *Settings → Security* they can turn on **two-step sign-in**: after the password, a code is emailed and only then is a session issued. Turning it on shows **10 recovery codes** once, for when email can't be received. The same page changes the email address (confirmed with a code sent to the new address; the old one is notified), lists **where you're signed in** with per-session sign-out and "sign out everywhere else", and shows **recent security activity** (sign-ins, failed attempts, code use, changes). There is no SMS or phone verification: no SMS provider offers a lasting free tier.
+
+**How it is protected.**
+
+| Protection | Detail |
+| --- | --- |
+| Codes | 6 digits from a cryptographic RNG; only an HMAC (keyed from `JWT_SECRET`, bound to the challenge id) is stored; expire after 10 minutes; one use |
+| Guessing | 5 tries per code, counted in the same atomic update that checks the code is still open, so parallel guesses get no extra tries; per-IP and per-account limits on top |
+| Resending | One code a minute, five per challenge, ten emails an hour per account; a new code invalidates the previous one |
+| Login binding | Between the password and the code, the login is tied to the browser by an httpOnly, `SameSite=Strict` cookie (`ns_mfa`, path `/api/auth`); the code alone is useless elsewhere. No session cookie exists until the second step succeeds |
+| Replay | Using a code is a single conditional update; of several simultaneous correct submissions exactly one succeeds |
+| Recovery codes | 10 × 10 characters (~50 bits each), stored as HMACs, single-use, regenerated only after password + emailed code |
+| Sensitive changes | Turning two-step sign-in on or off and new recovery codes need the password **and** a fresh emailed code (or, to turn it off without email access, the password and a recovery code); changing email needs the password and a code sent to the new address |
+| Sessions | Each sign-in is listed (device from the user agent, last active); ending one revokes its token immediately; "sign out everywhere else" also ends sessions from before the list existed |
+| History | Event type, time and device only: never passwords, codes, recovery codes or tokens. Kept 180 days |
+| Logs | Production refuses the `console` mail driver, so codes are never printed; delivery failures are logged without the code |
+
+**Setting up Mailjet (free plan: 6,000 emails a month, 200 a day, no card).**
+
+1. Create a free account at mailjet.com.
+2. In *Account settings → Senders & domains*, add and validate the address emails will come from (Mailjet sends it a confirmation link). With your own domain, also add its SPF and DKIM records there; that is what keeps codes out of spam folders.
+3. In *Account settings → API keys*, copy the API key and secret key.
+4. Set `MAIL_DRIVER=mailjet`, `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAIL_FROM_EMAIL` (the validated sender) and optionally `MAIL_FROM_NAME`, on the server or in Vercel. Never in the frontend.
+5. Register a test account and check the code arrives (and where: inbox or spam).
+
+Limits and caveats: 200 emails a day covers sign-ups, verifications and sign-ins for a small group; when exceeded, codes can't be sent until the next day (users with recovery codes can still sign in). Without a domain of your own, the sender is a single validated address: Mailjet warns that mail "From" a domain with a strict DMARC policy (it names Yahoo and AOL) bounces or lands in spam, and free webmail senders in general may be filtered, so test delivery before relying on it. Mailjet's free plan may add Mailjet branding to emails.
+
+**Without email** (`MAIL_DRIVER=none`, the production default): registration and sign-in work as before, verification and two-step sign-in are shown as unavailable, and nothing pretends to send.
+
 ## Free deployment (Vercel + Supabase)
 
 NoteSpace can run for $0 a month on free tiers: **Vercel Hobby** serves the frontend from its CDN and the API as one serverless function, and **Supabase Free** provides PostgreSQL and a private Storage bucket for attachments. Nothing has been deployed by this repository's tooling; the steps below are what is needed. The single-server setup above keeps working unchanged.
@@ -210,6 +244,7 @@ Vercel Cron (daily) ──> /api/cron/maintenance (orphaned uploads, expired cou
 | Supabase Free database | 500 MB | Version retention and quotas; watch usage in the dashboard |
 | Supabase Free storage | 1 GB, 50 MB per file, 5 GB egress a month | `STORAGE_TOTAL_LIMIT_MB=900`, `UPLOAD_QUOTA_MB`, 10 MB files, 5-minute browser caching of downloads |
 | Supabase Free pausing | Projects pause after a week of inactivity | The daily cron touches the database; if a project is paused anyway, resume it in the dashboard |
+| Mailjet Free | 6,000 emails a month, 200 a day, validated sender required | Codes are only sent when needed; resend and per-account limits |
 | Supabase Free backups | None | Your own backups: `npm run backup` (database and files) from your computer |
 | Cold starts | Functions and the database may need a moment after idle periods | None needed; the first request after a quiet period is slower |
 
@@ -311,6 +346,7 @@ npm run test:account                                                      # star
 - `tests/security.test.mjs` – JWT tampering, token revocation, CSRF, injection, IDOR on every resource, upload validation, quotas, rate limits, concurrency, pagination.
 - `tests/versions.test.mjs` – version history: snapshots, duplicates, interval, listing, isolation, auth, validation, restore, concurrency races, retention, Trash and permanent deletion.
 - `tests/account.test.mjs` – profile, password change, session invalidation, preferences, export (contents, integrity, isolation, safe file names, secrets, limits), account deletion (cascade, file cleanup, other users, simultaneous uploads), orphan cleanup, database failure. It uses a temporary upload folder, and deletes most of the accounts it creates.
+- `tests/mfa.test.mjs` – email verification, two-step sign-in, recovery codes, email change, sessions and security history: expiry, reuse, replay, brute force, parallel guessing, resend limits, login binding, isolation, CSRF, configuration guards, a server without email, and production serverless instances sending through the real Mailjet driver to a local stand-in for Mailjet's Send API (codes are read from a test outbox or the stand-in, never printed). Run with `npm run test:mfa` (ports 4460-4466).
 - `tests/serverless.test.mjs` – the Vercel entry point and configuration guards, direct uploads and signed downloads against a local stand-in for Supabase Storage (`tests/helpers/fakeSupabaseStorage.mjs`, written from Supabase's documented REST contract), token tampering and expiry, storage failures, quotas, export from object storage, limits and export locks shared across instances, the maintenance cron, a one-connection pool and database failure. Run with `npm run test:serverless` (ports 4450-4459).
 - `tests/production.test.mjs` – production server behaviour (static serving, caching, CSP, Secure cookie, CORS, startup validation). Start a server with `NODE_ENV=production CLIENT_ORIGIN=http://localhost:4300 PORT=4300` after building the frontend, then run `API_URL=http://localhost:4300/api CLIENT_ORIGIN=http://localhost:4300 npm run test:production`.
 
@@ -398,7 +434,7 @@ Before/after screenshots are in `docs/ui/` (`saas-before`, `saas-after` for the 
 - Request bodies, params and queries are validated with zod (unknown fields are stripped); errors use a consistent `{ error, details? }` JSON shape and never expose internal messages.
 - CSRF: SameSite=Lax cookie plus an `Origin` check on every non-GET request; the export (a GET) also refuses cross-site navigations through `Sec-Fetch-Site`.
 - Sessions: a token stops working when it is logged out (its id is revoked), when the password changes (per-user `tokenVersion`, which signs out every device) or when the account is deleted.
-- Account changes: changing the password or deleting the account needs the current password, and those checks are rate limited per account. Email addresses can't be changed.
+- Account changes: changing the password or deleting the account needs the current password, and those checks are rate limited per account. Changing the email address needs the password and a code sent to the new address.
 - Account deletion runs in one transaction with the user row locked, so a simultaneous upload can't leave anything behind. Files are removed after the commit; if that fails or the server stops first, they are logged and `npm run cleanup:orphan-files` finds them (dry run unless `--confirm`). Deleted data remains in existing backups until those expire.
 - Note HTML is rendered only through the Tiptap schema, which drops scripts, event handlers, iframes, styles and `javascript:` links; image sources are limited to attachment URLs, http(s) and raster `data:` images. The API stores note HTML as written, so any other client that renders it must sanitize it.
 - Attachments are served with `nosniff`, the stored MIME type and `Cache-Control: private, no-cache` (revalidated on every use, so access is always re-checked). SVG/HTML uploads are rejected.
@@ -439,7 +475,16 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 | --- | --- | --- |
 | GET | `/health` | Liveness + database check |
 | POST | `/auth/register`, `/auth/login`, `/auth/logout` | Session |
-| GET | `/auth/me` | Current user, including `preferences` |
+| GET | `/auth/me` | Current user, including `preferences`, `emailVerified`, `mfaEnabled` |
+| GET | `/auth/features` | What the server offers (`emailDelivery`) |
+| POST | `/auth/mfa/verify`, `/auth/mfa/resend` | Second sign-in step (`{ code }` or `{ recoveryCode }`), bound to the `ns_mfa` cookie set by `/auth/login` |
+| GET | `/account/security` | Verification and two-step status, recovery codes left |
+| POST | `/account/email/verification`, `/account/email/verify` | Send / check an email verification code |
+| POST | `/account/email/change`, `/account/email/change/confirm` | Change email (`{ newEmail, password }`, then `{ code }` from the new address) |
+| POST | `/account/security/challenge` | Email a code for `{ action: mfa_enable \| mfa_disable \| recovery_codes, password }` |
+| POST | `/account/mfa/enable`, `/account/mfa/disable`, `/account/mfa/recovery-codes` | With that code (disable also accepts password + recovery code) |
+| GET / DELETE | `/account/sessions`, `/account/sessions/:id` | List / end sessions; `POST /account/sessions/revoke-others` |
+| GET | `/account/security/events` | Recent security activity |
 | PATCH | `/account/profile` | Change display name (`{ name }`) |
 | PATCH | `/account/preferences` | Save `{ theme?, notesView? }` |
 | POST | `/account/password` | Change password (`{ currentPassword, newPassword }`); signs out other sessions and sets a new cookie |
@@ -471,7 +516,7 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 - Single-instance design: the login rate limiter is in memory and attachments are on local disk. To run several app instances, move rate limiting to a shared store (e.g. Redis) and attachments to shared/object storage.
 - The app and API must share one origin (the frontend calls `/api` relatively); hosting them on different domains is not supported.
 - No real-time multi-tab sync: if the same note is edited in two tabs, the second tab's save is rejected with a conflict and asks you to reload, instead of merging the edits.
-- No password reset or email verification, because there is no email delivery. **A forgotten password can't be recovered by the user**; an administrator would have to set a new hash in the database. Adding it needs an email service, single-use expiring reset tokens and a verified email address, and should come before opening the app to the public. Email addresses can't be changed for the same reason.
+- No password reset by email yet: email verification and two-step sign-in exist, but a "forgot password" flow was out of scope for this phase. **A forgotten password can't be recovered by the user**; an administrator would have to set a new hash in the database. Adding it needs an email service, single-use expiring reset tokens and a verified email address, and should come before opening the app to the public.
 - No "log out everywhere" button; changing the password does it.
 - Login attempts are limited per IP and per account. The per-account limit means someone who knows an email can keep its owner from logging in for up to 15 minutes at a time; existing sessions keep working. There is no general API rate limit.
 - Unsaved edits rescued after a session ends live in that browser tab only, and are offered only if the note hasn't changed since.

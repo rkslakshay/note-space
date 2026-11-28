@@ -11,6 +11,11 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [bootError, setBootError] = useState('');
+  // What the server offers (e.g. whether it can send email). Known before anyone signs in.
+  const [features, setFeatures] = useState({ emailDelivery: false });
+  useEffect(() => {
+    api.get('/auth/features').then((r) => setFeatures(r.data.features)).catch(() => {});
+  }, []);
   const { setPreference } = useTheme();
   const { toast } = useUI();
 
@@ -58,14 +63,21 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
+  // Resolves to null when signed in, or to the pending second step ({ mfaRequired, email, ... }).
   const login = useCallback(async (email, password) => {
     const r = await api.post('/auth/login', { email, password });
+    if (r.data.mfaRequired) return r.data;
     setUser(r.data.user);
+    return null;
   }, []);
 
+  // Resolves to the verification status ({ sent, expiresAt, resendAvailableAt }).
   const register = useCallback(async (name, email, password) => {
     const r = await api.post('/auth/register', { name, email, password });
+    // The verify page reads this to show that a code is already on its way.
+    try { sessionStorage.setItem('ns-verification', JSON.stringify(r.data.verification)); } catch { /* storage unavailable */ }
     setUser(r.data.user);
+    return r.data.verification;
   }, []);
 
   const logout = useCallback(async () => {
@@ -77,7 +89,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, bootError, checkSession, login, register, logout, savePreferences, endSession }}>
+    <AuthContext.Provider value={{ user, setUser, loading, bootError, checkSession, login, register, logout, savePreferences, endSession, features }}>
       {children}
     </AuthContext.Provider>
   );

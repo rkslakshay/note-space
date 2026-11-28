@@ -23,6 +23,11 @@ export async function findOrphans({ minAgeMs }) {
 // Daily housekeeping (Vercel cron, or the standalone server's timer for the first two steps).
 export async function runMaintenance({ orphanMinAgeMs = 24 * 60 * 60 * 1000 } = {}) {
   const revoked = await purgeExpiredRevocations();
+  // Finished challenges, ended sessions and security history older than 180 days.
+  const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await prisma.authChallenge.deleteMany({ where: { expiresAt: { lt: dayAgo } } });
+  await prisma.userSession.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { lt: dayAgo } }] } });
+  await prisma.securityEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) } } });
   const limits = await limitStore.purge();
   const { total, orphans } = await findOrphans({ minAgeMs: orphanMinAgeMs });
   const failed = await storage.remove(orphans.map((o) => o.key));

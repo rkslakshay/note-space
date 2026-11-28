@@ -13,7 +13,8 @@ const DOCS = {
       ['What NoteSpace stores', [
         'Your account: name, email address, a bcrypt hash of your password (never the password itself), when you joined, and your theme and layout preferences.',
         'What you write: notes, their earlier versions, folders, tags, and the images and PDFs you attach, with their original file names.',
-        'Security records: identifiers of signed-out sessions until they would have expired, and short-lived counters used to limit repeated attempts (stored as one-way hashes, not as email or IP addresses).',
+        'Security records: your signed-in sessions (when they started and were last active, and the browser’s user-agent string, so you can recognise them), a history of security events such as sign-ins, failed attempts and setting changes (kept 180 days), identifiers of signed-out sessions until they would have expired, and short-lived counters used to limit repeated attempts (stored as one-way hashes, not as email or IP addresses).',
+        'If you use email verification or two-step sign-in: one-way hashes of the codes we email you and of your recovery codes, never the codes themselves. Emails are sent through the email provider the operator has configured (for example Mailjet), which receives your address and the message.',
       ]],
       ['What it does not do', [
         'No advertising, no analytics, no selling or sharing of your data.',

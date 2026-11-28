@@ -7,10 +7,24 @@ import { HttpError } from '../lib/httpError.js';
 export const COOKIE_NAME = 'ns_token';
 const ALGORITHM = 'HS256';
 
-export function signToken(userId, tokenVersion = 0) {
-  return jwt.sign({ sub: userId, ver: tokenVersion }, config.jwtSecret, {
-    algorithm: ALGORITHM, expiresIn: config.jwtExpiresIn, jwtid: crypto.randomUUID(),
+// Starts a signed-in session: a token in the httpOnly cookie and a row that lists it (id = the jti).
+export async function startSession(req, res, user) {
+  const jti = crypto.randomUUID();
+  const token = jwt.sign({ sub: user.id, ver: user.tokenVersion ?? 0 }, config.jwtSecret, {
+    algorithm: ALGORITHM, expiresIn: config.jwtExpiresIn, jwtid: jti,
   });
+  const { exp } = jwt.decode(token);
+  await prisma.userSession.create({
+    data: { id: jti, userId: user.id, userAgent: String(req.get('user-agent') || '').slice(0, 200), expiresAt: new Date(exp * 1000) },
+  });
+  res.cookie(COOKIE_NAME, token, cookieOptions);
+  return jti;
+}
+
+// Ends one session: its token is refused from now on (revocation list) and it leaves the session list.
+export async function revokeSession(jti, expiresAt) {
+  await prisma.revokedToken.upsert({ where: { jti }, create: { jti, expiresAt }, update: {} });
+  await prisma.userSession.updateMany({ where: { id: jti, revokedAt: null }, data: { revokedAt: new Date() } });
 }
 
 export const cookieOptions = {
@@ -53,5 +67,9 @@ export async function requireAuth(req, _res, next) {
   }
   req.userId = payload.sub;
   req.token = payload;
+  // "Last active" for the session list, written at most every five minutes and never awaited.
+  prisma.userSession.updateMany({
+    where: { id: payload.jti, lastSeenAt: { lt: new Date(Date.now() - 5 * 60 * 1000) } }, data: { lastSeenAt: new Date() },
+  }).catch(() => {});
   next();
 }
