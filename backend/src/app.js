@@ -65,13 +65,34 @@ app.use(express.json({ limit: '3mb' }));
 app.use(cookieParser());
 
 // Health check for load balancers / uptime monitors; also verifies the database connection.
+// Row Level Security is on for every table (no policies) so Supabase's Data API can't reach them;
+// the app's own database role must therefore own the tables or bypass RLS, or every query would
+// quietly see no rows. Checked once per process; a wrong role is reported, never silently served.
+let roleChecked = false;
+async function databaseRoleProblem() {
+  if (roleChecked) return null;
+  const [row] = await prisma.$queryRaw`
+    SELECT (r.rolsuper OR r.rolbypassrls OR pg_get_userbyid(c.relowner) = current_user) AS ok
+    FROM pg_roles r, pg_class c
+    WHERE r.rolname = current_user AND c.relname = 'User' AND c.relnamespace = 'public'::regnamespace`;
+  if (!row) return 'NoteSpace tables not found: run the migrations';
+  if (!row.ok) return 'the database user neither owns the tables nor bypasses Row Level Security';
+  roleChecked = true;
+  return null;
+}
+
 app.get('/api/health', async (_req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
-    res.json({ ok: true });
   } catch {
-    res.status(503).json({ ok: false, error: 'Database unavailable' });
+    return res.status(503).json({ ok: false, error: 'Database unavailable' });
   }
+  const problem = await databaseRoleProblem().catch((err) => err.message);
+  if (problem) {
+    console.error(`Health check: ${problem}`);
+    return res.status(503).json({ ok: false, error: 'Database not set up for NoteSpace' });
+  }
+  res.json({ ok: true });
 });
 app.use('/api', routes);
 

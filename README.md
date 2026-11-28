@@ -50,6 +50,14 @@ The frontend has no environment variables: it always calls the API at the relati
 | `SERVE_FRONTEND` | no | `false` to serve the API only (when another server hosts `frontend/dist` on the same origin) |
 | `BACKUP_DIR` | no | Default folder for `npm run backup` (default `backend/backups`) |
 | `PG_BIN` | no | Folder containing `pg_dump`/`pg_restore` if they are not on `PATH` |
+| `STORAGE_DRIVER` | no | `local` (default: `UPLOAD_DIR`) or `supabase` (private Supabase Storage bucket; required on Vercel) |
+| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | with Supabase | Project URL and a secret (or legacy `service_role`) key. Server only |
+| `SUPABASE_PUBLISHABLE_KEY` | with Supabase | Public by design: browsers send it with signed uploads. With the Data API off and Row Level Security on every table (migration `close_data_api`), it gives no access to the database |
+| `SUPABASE_BUCKET` | no | Bucket name (default `attachments`) |
+| `RATE_LIMIT_STORE` | no | `memory` (default in development) or `database` (default in production, required on Vercel): limits and export locks shared by every instance |
+| `CRON_SECRET` | on Vercel | At least 16 characters; enables `GET /api/cron/maintenance` for Vercel Cron |
+| `STORAGE_TOTAL_LIMIT_MB` | no | Cap on all attachments together (default `0` = none; `900` on Supabase Free) |
+| `EXPORT_MAX_MB` | no | Largest export served (default `3072`; `250` on Vercel, where an export must finish in 300 s) |
 
 The server validates its configuration at startup and exits with a clear message if something is wrong (missing or short `JWT_SECRET`, invalid `CLIENT_ORIGIN`, non-numeric limits, …). `.env` files are git-ignored; never commit them.
 
@@ -194,7 +202,7 @@ Email is used only for two-step sign-in codes, reset links and security notices 
 
 | Protection | Detail |
 | --- | --- |
-| Reset requests | The same answer (`202`, identical body) whether or not the address has an account, always after the same fixed delay (1 s, with sending carried on in the background if slower), so neither the reply nor its timing reveals which addresses are registered. Limited to 3 links an hour per address (counted for unregistered addresses too) and per IP, in the shared database store |
+| Reset requests | The same answer (`202`, identical body) whether or not the address has an account, always after the same fixed delay (1 s; slower sending carries on after the reply, see "Serverless email delivery" below), so neither the reply nor its timing reveals which addresses are registered. Limits, counted for unregistered addresses too and stored in the shared database: 3 links an hour per address **from one IP**, so someone hammering an address only uses up their own allowance; 10 an hour per address in total, which caps mail to one inbox from any number of IPs; and a separate 3 an hour from any browser that has signed in to that account before (an httpOnly `ns_device` cookie holding an HMAC of the address), so the owner can still get a link while others have used up the total. Plus the per-IP limit across all addresses |
 | Reset links | 256 random bits in the URL fragment (`/reset-password#token=…`), so the token never reaches a server log, proxy or `Referer`; the page removes it from the address bar. Only an HMAC (keyed from `JWT_SECRET`) is stored. 30 minutes, one use; a newer link replaces older ones |
 | Using a link | One transaction holding the account row locked: the link is marked used by a conditional update (unused and unexpired), so of simultaneous uses exactly one wins, and two different links can't both succeed. It then invalidates every reset link, bumps the token version (every signed-in token dies), ends every listed session and any half-finished two-step sign-in. The reset browser's cookie is cleared too |
 | Password changes | Changing the password in settings also invalidates outstanding reset links and half-finished two-step sign-ins |
@@ -209,7 +217,12 @@ Email is used only for two-step sign-in codes, reset links and security notices 
 | History | Event type, time and device only: never passwords, codes, recovery codes or tokens. Kept 180 days |
 | Logs | Production refuses the `console` and `outbox` mail drivers, so codes and links are never printed or filed; delivery failures are logged without the code or link. Failed logins are recorded without delaying the answer, so existing accounts don't answer slower |
 
-A reset proves control of the inbox, the same factor two-step sign-in uses, so someone who controls a user's email can reset the password and then pass two-step sign-in. Two-step sign-in protects against a leaked password, not a compromised mailbox.
+**Two things to understand about email in NoteSpace.**
+
+- **Addresses are never verified.** Anyone can register with any address, including one they don't own. Codes and reset links for that account then go to whoever really owns the address, who could take the account over with a reset. An address that is already registered can't be registered again, so a typo at sign-up means the user won't get reset links or codes. Users should register with an address they control. This is a deliberate choice: NoteSpace never sends a confirmation email.
+- **The inbox is one factor, not two.** Two-step sign-in sends its codes to the same inbox that receives password-reset links. Someone who controls a user's email can reset the password and then pass two-step sign-in. Two-step sign-in protects against a leaked or guessed password; it does not protect against a compromised mailbox. Recovery codes are the only way in that does not depend on the inbox.
+
+**Serverless email delivery.** On Vercel a function may be stopped once it has responded, so an unawaited promise is not guaranteed to finish. The forgot-password reply waits a fixed 1 second while the email is sent; if the provider is slower, the sending is registered with Vercel's `waitUntil` (the documented way to keep the function alive until a promise settles, within the function's time limit), through the same request context the `@vercel/functions` package uses. If that context is missing, the email is sent before the reply instead (slower, never lost). The post-reset notice and two-step codes are sent before the reply. `tests/deploy.test.mjs` runs each of these in a process that exits as soon as the response is sent.
 
 **Setting up Mailjet (free plan: 6,000 emails a month, 200 a day, no card).**
 
@@ -257,7 +270,7 @@ Vercel Cron (daily) ──> /api/cron/maintenance (orphaned uploads, expired cou
 | Vercel Hobby use | Check Vercel's fair-use guidelines: Hobby is generally meant for personal projects (not verified for this README) | Use a paid plan if your use is commercial |
 | Supabase Free database | 500 MB | Version retention and quotas; watch usage in the dashboard |
 | Supabase Free storage | 1 GB, 50 MB per file, 5 GB egress a month | `STORAGE_TOTAL_LIMIT_MB=900`, `UPLOAD_QUOTA_MB`, 10 MB files, 5-minute browser caching of downloads |
-| Supabase Free pausing | Projects pause after a week of inactivity | The daily cron touches the database; if a project is paused anyway, resume it in the dashboard |
+| Supabase Free pausing | Projects pause after a week of inactivity | Whether the daily cron's queries count as activity isn't documented; if the project is paused, resume it in the dashboard |
 | Mailjet Free | 6,000 emails a month, 200 a day, validated sender required | Codes are only sent when needed; resend and per-account limits |
 | Supabase Free backups | None | Your own backups: `npm run backup` (database and files) from your computer |
 | Cold starts | Functions and the database may need a moment after idle periods | None needed; the first request after a quiet period is slower |
@@ -267,6 +280,7 @@ Neon's free PostgreSQL is a reasonable alternative for the database (1 GB, never
 **Deployment steps** (each needs your own accounts; nothing here costs money on the free plans)
 
 1. Supabase: create a free project (pick the region nearest your users). From *Connect*, copy the **transaction pooler** URL (port 6543) and the **session pooler** URL (port 5432). From *Project Settings → API keys*, copy a **secret key** and the **publishable key**.
+   Turn off the Data API (*Project Settings → Data API*): NoteSpace only uses Prisma. Migration `close_data_api` also enables Row Level Security on every table, so the publishable key can't read the database even if the Data API is on. Run the migrations as the same `postgres` user the app connects with.
 2. From your computer, apply the migrations through the session pooler (Prisma's migrations can't run through the transaction pooler):
    ```bash
    cd backend
@@ -276,10 +290,12 @@ Neon's free PostgreSQL is a reasonable alternative for the database (1 GB, never
 3. Create the private bucket: `STORAGE_DRIVER=supabase SUPABASE_URL=... SUPABASE_SECRET_KEY=... node scripts/storage-setup.mjs` (private, 10 MB per file, images and PDFs only; safe to re-run).
 4. Vercel: import the Git repository as a new project with the **repository root** as the root directory (`vercel.json` sets the install, build and output). Add the variables from `vercel.env.example` as Production variables, with a new `JWT_SECRET` and `CRON_SECRET`.
 5. Deploy, then set `CLIENT_ORIGIN` to the production URL and redeploy. Use the production URL: preview deployments have other URLs, and the CSRF check rejects their writes.
-6. Verify: `/api/health` returns `{"ok":true}`; register, upload an image and a PDF, download them, export, and check in Supabase that the bucket is private.
+6. Verify: `/api/health` returns `{"ok":true}` (503 "Database not set up for NoteSpace" means missing migrations or a database user that can't see the tables); register, upload an image and a PDF, download them, export, and check in Supabase that the bucket is private and the Security Advisor reports no table without RLS.
 7. Back up regularly from your computer: `STORAGE_DRIVER=supabase SUPABASE_URL=... SUPABASE_SECRET_KEY=... DATABASE_URL="<session pooler URL>" npm run backup` (needs the PostgreSQL client tools, version 17 or later).
 
 Connection notes: the transaction pooler needs `pgbouncer=true` (Prisma then avoids prepared statements). `connection_limit=3` keeps each function instance to a few connections; the app's transactions were tested with a limit of one.
+
+The full checklists (environment variables, Supabase, Vercel, Mailjet) and what has and hasn't been tested against real services are in [docs/deployment.md](docs/deployment.md).
 
 ## Database
 
@@ -361,7 +377,8 @@ npm run test:account                                                      # star
 - `tests/versions.test.mjs` – version history: snapshots, duplicates, interval, listing, isolation, auth, validation, restore, concurrency races, retention, Trash and permanent deletion.
 - `tests/account.test.mjs` – profile, password change, session invalidation, preferences, export (contents, integrity, isolation, safe file names, secrets, limits), account deletion (cascade, file cleanup, other users, simultaneous uploads), orphan cleanup, database failure. It uses a temporary upload folder, and deletes most of the accounts it creates.
 - `tests/mfa.test.mjs` – registration without email verification (no code, no email, removed endpoints gone), two-step sign-in, recovery codes, sessions and security history: expiry, reuse, replay, brute force, parallel guessing, resend limits, login binding, isolation, CSRF, configuration guards, a server without email, and production serverless instances sending through the real Mailjet driver to a local stand-in for Mailjet's Send API (codes are read from a test outbox or the stand-in, never printed). Run with `npm run test:mfa` (ports 4460-4466).
-- `tests/passwordReset.test.mjs` – password recovery: identical, fixed-time answers for registered and unregistered addresses, hashed 256-bit single-use links in the URL fragment, expiry, newer links replacing older ones, invalid passwords, replay, five simultaneous uses of one link and two links used at once, sign-out everywhere (token version, session list, the resetting browser), outstanding links and half-finished two-step sign-ins invalidated, two-step sign-in still required afterwards, password changes invalidating links, isolation, per-address and per-IP limits shared across instances, CSRF, a server without email, Mailjet refusing, and no token or password in any log; plus registration without verification and accounts created before it. Run with `npm run test:reset` (ports 4470-4477).
+- `tests/passwordReset.test.mjs` – password recovery: identical, fixed-time answers for registered and unregistered addresses, hashed 256-bit single-use links in the URL fragment, expiry, newer links replacing older ones, invalid passwords, replay, five simultaneous uses of one link and two links used at once, sign-out everywhere (token version, session list, the resetting browser), outstanding links and half-finished two-step sign-ins invalidated, two-step sign-in still required afterwards, password changes invalidating links, isolation, per-address, per-address-and-IP, per-IP and known-device limits shared across instances (with spoofed client IPs), CSRF, a server without email, Mailjet refusing, and no token or password in any log; plus registration without verification and accounts created before it. Run with `npm run test:reset` (ports 4470-4477).
+- `tests/deploy.test.mjs` – production readiness through the serverless handler: email delivery when the function ends right after responding (with `waitUntil`, without a request context, and a control where nothing is kept alive), slow and failing providers, cold starts, 60 concurrent requests on one instance with pooled connections reused, rate limits surviving a restart, storage isolation between accounts and a private bucket, account deletion clearing storage, production error bodies, database outage, the startup guard matrix (no secrets printed), Row Level Security on every table (a role with grants but no bypass sees nothing; the health check catches it), and secrets in the built frontend. Needs `frontend/dist`. Run with `npm run test:deploy` (ports 4480-4489).
 - `tests/serverless.test.mjs` – the Vercel entry point and configuration guards, direct uploads and signed downloads against a local stand-in for Supabase Storage (`tests/helpers/fakeSupabaseStorage.mjs`, written from Supabase's documented REST contract), token tampering and expiry, storage failures, quotas, export from object storage, limits and export locks shared across instances, the maintenance cron, a one-connection pool and database failure. Run with `npm run test:serverless` (ports 4450-4459).
 - `tests/production.test.mjs` – production server behaviour (static serving, caching, CSP, Secure cookie, CORS, startup validation). Start a server with `NODE_ENV=production CLIENT_ORIGIN=http://localhost:4300 PORT=4300` after building the frontend, then run `API_URL=http://localhost:4300/api CLIENT_ORIGIN=http://localhost:4300 npm run test:production`.
 
@@ -528,12 +545,13 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 ## Known limitations
 
 - Version history stores full copies (not diffs), so storage per note is up to `VERSION_RETENTION` × note size. Attachments are not versioned: restoring a version restores the text and image references, not deleted attachment files.
-- Single-instance design: the login rate limiter is in memory and attachments are on local disk. To run several app instances, move rate limiting to a shared store (e.g. Redis) and attachments to shared/object storage.
+- With the default settings (`RATE_LIMIT_STORE=memory`, `STORAGE_DRIVER=local`) the standalone server is single-instance: limits are per process and files are on its disk. To run several instances, use `RATE_LIMIT_STORE=database` and Supabase Storage, as the Vercel setup does.
 - The app and API must share one origin (the frontend calls `/api` relatively); hosting them on different domains is not supported.
 - No real-time multi-tab sync: if the same note is edited in two tabs, the second tab's save is rejected with a conflict and asks you to reload, instead of merging the edits.
 - Password recovery needs email: on a server without an email provider (`MAIL_DRIVER=none`) a forgotten password can't be recovered by the user, and an administrator would have to set a new hash in the database. With email, anyone who controls a user's inbox can reset the password (and pass two-step sign-in, which uses the same inbox).
 - No email verification, by design: an account can be registered with an address its owner doesn't control. Mail for it (two-step codes, reset links) then goes to the real owner of that address, who could take the account over with a reset. Email addresses can't be changed.
-- Registration says when an email address is already taken (`409`), so it reveals which addresses have accounts; it is rate-limited per IP. Hiding it would need a confirmation email before the account exists, which is the verification step NoteSpace leaves out. Password reset requests reveal nothing.
+- Registration says when an email address is already taken (`409`), so it reveals which addresses have accounts; it is rate-limited per IP. Hiding it would need a confirmation email before the account exists, which is the verification step NoteSpace leaves out. Login and password-reset requests reveal nothing (same answers, same timing).
+- Password reset links: anyone who knows an address can use up its total allowance (10 links an hour) from many IPs; the owner can still get links from a browser that has signed in to the account before, but not from a new device until the hour passes.
 - Login attempts are limited per IP and per account. The per-account limit means someone who knows an email can keep its owner from logging in for up to 15 minutes at a time; existing sessions keep working. There is no general API rate limit.
 - Unsaved edits rescued after a session ends live in that browser tab only, and are offered only if the note hasn't changed since.
 - Style CSP allows `'unsafe-inline'` (needed for positioned menus and the editor), and fonts come from Google Fonts; offline users get fallback fonts.

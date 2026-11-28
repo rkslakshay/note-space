@@ -22,7 +22,7 @@ const DOCS = {
         'The page loads its fonts from Google Fonts, which means your browser contacts Google’s servers for them.',
       ]],
       ['Cookies', [
-        'One cookie, which keeps you signed in. It is httpOnly (not readable by page scripts), sent only to this site, and expires after 7 days or when you log out. The browser’s own storage keeps your theme and a few layout choices on your device.',
+        'A cookie that keeps you signed in: httpOnly (not readable by page scripts), sent only to this site, and ending after 7 days or when you log out. While you finish a two-step sign-in, a second cookie ties that sign-in to your browser for up to 10 minutes. After you sign in, a third cookie marks the browser as one you have used, for 180 days, so it can still request password-reset links if others have used up your address’s allowance; it holds a one-way code, not your address. All are essential: there are no tracking cookies. The browser’s own storage keeps your theme and a few layout choices on your device.',
       ]],
       ['Your control', [
         'Export everything you have written, with its history and files, from Settings → Your data.',

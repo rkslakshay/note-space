@@ -60,7 +60,8 @@ const storageFake = await startFakeStorage({ port: 4476, secretKey: SK });
 
 const ORIGIN = 'http://localhost:5173';
 const A = 'http://localhost:4470/api', B = 'http://localhost:4471/api', LIM = 'http://localhost:4472/api', NOMAIL = 'http://localhost:4473/api';
-const shared = { MAIL_DRIVER: 'outbox', MAIL_OUTBOX_DIR: outbox, RATE_LIMIT_STORE: 'database', CLIENT_ORIGIN: ORIGIN };
+// TRUST_PROXY lets the tests stand in for different client IPs with X-Forwarded-For.
+const shared = { MAIL_DRIVER: 'outbox', MAIL_OUTBOX_DIR: outbox, RATE_LIMIT_STORE: 'database', CLIENT_ORIGIN: ORIGIN, TRUST_PROXY: '1' };
 const devA = start(4470, { ...shared, AUTH_RATE_LIMIT: '1000' });
 const devB = start(4471, { ...shared, AUTH_RATE_LIMIT: '1000' });
 start(4472, { ...shared, AUTH_RATE_LIMIT: '3' });
@@ -129,7 +130,7 @@ const RESET_KEY = crypto.createHmac('sha256', process.env.JWT_SECRET).update('no
 const hashToken = (t) => crypto.createHmac('sha256', RESET_KEY).update(t).digest('hex');
 const limitKey = (name, value) => `${name}:${crypto.createHash('sha256').update(String(value)).digest('base64url')}`;
 // Test counters only: lets one address ask for more than three links in this run.
-const clearEmailLimit = (email) => prisma.rateLimit.deleteMany({ where: { key: limitKey('reset-email', email) } });
+const clearEmailLimit = (email) => prisma.rateLimit.deleteMany({ where: { OR: [{ key: limitKey('reset-email', email) }, { key: { startsWith: 'reset-email-ip:' } }, { key: limitKey('reset-device', email) }] } });
 
 async function requestLink(email, base = A) {
   await clearEmailLimit(email);
@@ -285,6 +286,33 @@ ok(ipLimited.filter((x) => x.status === 429).length === 1, `requests are also li
 const resetFlood = [];
 for (let i = 0; i < 4; i++) resetFlood.push((await reset(crypto.randomBytes(32).toString('base64url'), NEW_PASSWORD, LIM)).status);
 ok(resetFlood.at(-1) === 429, `using links is limited per IP too (${resetFlood})`);
+
+// Someone else exhausting an address can't lock its owner out of recovery.
+const target = (await register(A, 'target')).email;
+const forgotFrom = (ip, email, c = anon(A)) => c('POST', '/auth/password/forgot', { email }, { 'x-forwarded-for': ip });
+await clearEmailLimit(target);
+const attacker = [];
+for (let i = 0; i < 4; i++) attacker.push((await forgotFrom('203.0.113.7', target)).status);
+ok(attacker.slice(0, 3).every((s) => s === 202) && attacker[3] === 429, `one IP gets three requests an hour for an address (${attacker})`);
+ok((await forgotFrom('198.51.100.20', target)).status === 202, 'the owner, on another IP, is not blocked by that');
+const spread = [];
+for (let i = 0; i < 8; i++) spread.push((await forgotFrom(`203.0.113.${20 + i}`, target)).status);
+ok(spread.filter((s) => s === 202).length === 6 && spread.at(-1) === 429, `many IPs together get at most ten links an hour for one address (${spread})`);
+ok((await forgotFrom('198.51.100.21', target)).status === 429, 'once that is used up, unknown devices are refused, whoever they are');
+const ghostSpread = [];
+const ghostTarget = newEmail('ghost-target');
+for (let i = 0; i < 12; i++) ghostSpread.push((await forgotFrom(`203.0.113.${60 + i}`, ghostTarget)).status);
+ok(ghostSpread.slice(0, 10).every((s) => s === 202) && ghostSpread.slice(10).every((s) => s === 429), `an address without an account is limited the same way (${ghostSpread})`);
+const ownerDevice = (await login(target, PASSWORD)).c;
+ok(ownerDevice.lastSetCookies.some((c) => /^ns_device=/.test(c) && /HttpOnly/i.test(c) && /Path=\/api\/auth/.test(c)), 'signing in marks the device (httpOnly cookie, auth paths only)');
+ok(!ownerDevice.lastSetCookies.find((c) => c.startsWith('ns_device=')).includes(target.split('@')[0]), 'the marker reveals nothing about the address');
+const owned = [];
+for (let i = 0; i < 4; i++) owned.push((await forgotFrom('203.0.113.99', target, ownerDevice)).status);
+ok(owned.slice(0, 3).every((s) => s === 202) && owned[3] === 429, `a device that signed in to the account still gets its own three links an hour (${owned})`);
+const fakeDevice = anon(A); fakeDevice.jar.ns_device = ownerDevice.jar.ns_device.replace(/.$/, (ch) => (ch === 'A' ? 'B' : 'A'));
+ok((await forgotFrom('198.51.100.22', target, fakeDevice)).status === 429, 'a forged device marker gets no extra allowance');
+const otherAccountDevice = (await login(alice.email, PASSWORD)).c;
+ok((await forgotFrom('198.51.100.23', target, otherAccountDevice)).status === 429, "another account's device marker gets none either");
 
 // --- CSRF / origin ---
 const evil = { origin: 'https://evil.example' };

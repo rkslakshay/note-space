@@ -8,7 +8,7 @@ import {
   CODE_TTL_MS, checkChallenge, consumeChallenge, issueChallenge, maskEmail, recordEvent, resendChallenge, secretMatches, useRecoveryCode,
 } from '../services/security.js';
 import { attemptLimiter } from '../middleware/rateLimit.js';
-import { keepAlive, sleep } from '../lib/background.js';
+import { background, sleep } from '../lib/background.js';
 import { findUsableToken, resetPassword as applyReset, sendResetLink } from '../services/passwordReset.js';
 import { config } from '../config.js';
 
@@ -44,6 +44,7 @@ export async function register(req, res) {
   const user = await prisma.user.create({ data: { name, email, passwordHash }, select: publicUser });
   // Signed in straight away: there is no email verification step.
   await startSession(req, res, user);
+  rememberDevice(res, user.email);
   res.status(201).json({ user: toPublicUser(user) });
 }
 
@@ -57,8 +58,9 @@ export async function login(req, res) {
   const user = await prisma.user.findUnique({ where: { email } });
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !ok) {
-    // Not awaited: an extra write only for existing accounts would make them answer measurably slower.
-    if (user) keepAlive(recordEvent(user.id, 'login_failed', req));
+    // Left running after the reply (kept alive with waitUntil on Vercel): an extra write only for
+    // existing accounts would otherwise make them answer measurably slower.
+    if (user) await background(recordEvent(user.id, 'login_failed', req));
     throw new HttpError(401, 'Invalid email or password');
   }
   await loginAttempts.clear(email);
@@ -76,6 +78,7 @@ export async function login(req, res) {
   }
 
   await startSession(req, res, user);
+  rememberDevice(res, user.email);
   await recordEvent(user.id, 'login_success', req);
   res.json({ user: toPublicUser(user) });
 }
@@ -110,6 +113,7 @@ export async function verifyLoginCode(req, res) {
   if (!user) throw new HttpError(401, 'Account no longer exists');
   clearMfaCookie(res);
   await startSession(req, res, user);
+  rememberDevice(res, user.email);
   await recordEvent(user.id, recoveryCode ? 'recovery_code_used' : 'mfa_success', req);
   await recordEvent(user.id, 'login_success', req);
   const remaining = recoveryCode ? await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } }) : undefined;
@@ -150,21 +154,54 @@ export function features(_req, res) {
 // Every answer takes this long, whether or not the email has an account (and however long sending
 // takes), so neither the reply nor its timing says which addresses are registered.
 const RESET_REPLY_MS = 1000;
-// Per address, whether or not it has an account (so the limit itself reveals nothing).
-const resetRequests = attemptLimiter({ name: 'reset-email', windowMs: 60 * 60 * 1000, max: 3 });
+const HOUR = 60 * 60 * 1000;
 const NO_RESET = 'Password reset by email isn’t available on this NoteSpace server. Ask its administrator to set up email.';
+const TOO_MANY_RESETS = 'Too many reset requests for this address. Please try again later.';
+
+/**
+ * Reset requests are limited per address, counted whether or not it has an account (so a limit
+ * reveals nothing), in three buckets:
+ * - per address and IP (3 an hour): someone hammering an address only uses up their own allowance;
+ * - per address overall (10 an hour): caps how much mail any number of IPs can send to one inbox;
+ * - per address on a device that has signed in to that account (3 an hour, separate): such a device
+ *   carries the ns_device cookie, so its owner can still get a link even while others have used up
+ *   the overall allowance.
+ * The route also limits requests per IP across all addresses.
+ */
+const resetPerIp = attemptLimiter({ name: 'reset-email-ip', windowMs: HOUR, max: 3 });
+const resetTotal = attemptLimiter({ name: 'reset-email', windowMs: HOUR, max: 10 });
+const resetFromDevice = attemptLimiter({ name: 'reset-device', windowMs: HOUR, max: 3 });
+
+// A device marker set when a browser signs in: an HMAC of the account's email (keyed from JWT_SECRET),
+// so it can't be forged and reveals nothing. It only selects the rate-limit bucket above.
+const DEVICE_COOKIE = 'ns_device';
+const DEVICE_KEY = crypto.createHmac('sha256', config.jwtSecret).update('notespace-device').digest();
+const deviceMark = (email) => crypto.createHmac('sha256', DEVICE_KEY).update(String(email).toLowerCase()).digest('base64url');
+const deviceCookieOptions = { httpOnly: true, sameSite: 'lax', secure: config.isProd, path: '/api/auth', maxAge: 180 * 24 * 60 * 60 * 1000 };
+export const rememberDevice = (res, email) => res.cookie(DEVICE_COOKIE, deviceMark(email), deviceCookieOptions);
+const isKnownDevice = (req, email) => {
+  const given = String(req.cookies?.[DEVICE_COOKIE] || '');
+  const expected = deviceMark(email);
+  return given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+};
+
+async function takeResetAllowance(req, email) {
+  if (isKnownDevice(req, email)) return resetFromDevice.take(email);
+  return (await resetPerIp.take(`${email} ${req.ip}`)) || resetTotal.take(email);
+}
 
 export async function forgotPassword(req, res) {
   if (!mail.available) throw new HttpError(503, NO_RESET);
   const { email } = req.body;
-  const retryAfter = await resetRequests.take(email);
+  const retryAfter = await takeResetAllowance(req, email);
   if (retryAfter) {
     res.setHeader('Retry-After', retryAfter);
-    throw new HttpError(429, 'Too many reset requests for this address. Please try again later.');
+    throw new HttpError(429, TOO_MANY_RESETS);
   }
-  // Runs alongside the fixed wait; if sending is slow, it carries on after the reply.
-  keepAlive(sendResetLink(email, req));
-  await sleep(RESET_REPLY_MS);
+  // Sending runs alongside the fixed wait. If it is slower, it carries on after the reply, kept alive
+  // with waitUntil on Vercel (or, without that, finished before replying: see lib/background.js).
+  const work = sendResetLink(email, req);
+  await Promise.all([sleep(RESET_REPLY_MS), background(work)]);
   res.status(202).json({ ok: true, expiresInMinutes: 30 });
 }
 
@@ -178,7 +215,12 @@ export async function resetPassword(req, res) {
   clearMfaCookie(res);
   await loginAttempts.clear(user.email);
   await recordEvent(user.id, 'password_reset', req);
-  keepAlive(mail.send({ to: user.email, ...templates.passwordChanged(user.name) }).catch((err) => console.error(`Password reset notice not sent: ${err.message}`)));
+  // Sent before answering (nothing here depends on timing), so it can't be lost when the function ends.
+  try {
+    await mail.send({ to: user.email, ...templates.passwordChanged(user.name) });
+  } catch (err) {
+    console.error(`Password reset notice not sent: ${err.message}`);
+  }
   res.json({ ok: true });
 }
 

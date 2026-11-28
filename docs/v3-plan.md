@@ -43,6 +43,7 @@ Written November 2026, at the start of the v3 work (branch `v3-product-experienc
 | 3 | Authenticated UI pass: dashboard, lists, editor, history, settings, auth screens, states | Done (`0c3cde4`) |
 | 4 | Email MFA, security settings, recovery codes, sessions, events (email verification was built, then removed in phase 5 at the owner's request) | Done (`de8bdfa`) |
 | 5 | Password recovery by email, removal of email verification and email change, authentication security audit | Done (this phase) |
+| 5b | Production readiness for $0 deployment: reset-limit hardening, serverless email lifecycle, Supabase Data API lockdown, deployment checklists (docs/deployment.md) | Done (phase 6 of the owner's numbering) |
 | 6 | Connected storage: OAuth (state + PKCE), encrypted tokens, Drive picker import, export to Drive/OneDrive app folder | Needs Google/Microsoft app registrations by you |
 | 7 | Further security hardening review | After 6 |
 | 8 | Tests: new suites per feature, mock OAuth and email providers, all existing suites | Continuous |
