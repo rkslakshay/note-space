@@ -12,7 +12,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AuthPage({ mode }) {
   const isLogin = mode === 'login';
-  const { login, register, features } = useAuth();
+  const { login, register } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
@@ -51,12 +51,10 @@ export default function AuthPage({ mode }) {
         const pending = await login(form.email, form.password);
         if (pending) navigate('/login/verify', { replace: true, state: { from: location.state?.from, pending } });
       } else {
-        // After signing up, continue to email verification when this server can send email.
-        if (features.emailDelivery) navigate(location.pathname, { replace: true, state: { from: '/verify-email' } });
+        // The new account is signed in at once (no verification step); GuestOnly then opens the app.
         await register(form.name, form.email, form.password);
       }
     } catch (err) {
-      if (!isLogin) navigate(location.pathname, { replace: true, state: location.state });
       const message = errorMessage(err);
       if (err.response?.status === 409) setFieldErrors({ email: message });
       else setError(message);
@@ -86,6 +84,11 @@ export default function AuthPage({ mode }) {
                   value={form.password} onChange={set('password')} placeholder={isLogin ? 'Your password' : 'Create a password'} />
               )}
             </Field>
+            {isLogin && (
+              <p className="-mt-1 text-right text-[13px]">
+                <Link to="/forgot-password" state={{ email: form.email.trim() }} className="rounded text-fg-3 hover:text-fg hover:underline">Forgot password?</Link>
+              </p>
+            )}
             <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">
               {isLogin ? 'Log in' : 'Create account'}
             </Button>

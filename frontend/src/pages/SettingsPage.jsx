@@ -16,6 +16,7 @@ import { useUI } from '../context/UIContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatBytes } from '../utils/format';
 import { passwordStrength, passwordTooLong } from '../utils/password';
+import StrengthMeter from '../components/StrengthMeter';
 
 function ProfileSection() {
   const { user, setUser } = useAuth();
@@ -65,24 +66,8 @@ function ProfileSection() {
 
 const EMPTY_PASSWORDS = { currentPassword: '', newPassword: '', confirm: '' };
 
-function StrengthMeter({ strength }) {
-  const color = { 1: 'bg-danger', 2: 'bg-warning', 3: 'bg-success', 4: 'bg-success' }[strength.score];
-  return (
-    <div className="mt-2" aria-live="polite">
-      <div className="flex gap-1" aria-hidden="true">
-        {[1, 2, 3, 4].map((n) => (
-          <span key={n} className={`h-1 flex-1 rounded-full transition-colors duration-150 ${n <= strength.score ? color : 'bg-surface-3'}`} />
-        ))}
-      </div>
-      <p className="mt-1.5 text-xs text-fg-3">
-        <span className="font-medium text-fg-2">{strength.label}.</span> {strength.hint}
-      </p>
-    </div>
-  );
-}
-
 function PasswordSection() {
-  const { user } = useAuth();
+  const { user, features } = useAuth();
   const [form, setForm] = useState(EMPTY_PASSWORDS);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -155,7 +140,11 @@ function PasswordSection() {
         </Field>
         <Button type="submit" variant="primary" loading={busy}>Change password</Button>
       </form>
-      <p className="mt-4 text-xs leading-relaxed text-fg-3">Forgotten passwords can't be reset by email yet, so keep this one somewhere safe.</p>
+      <p className="mt-4 text-xs leading-relaxed text-fg-3">
+        {features?.emailDelivery !== false
+          ? 'If you forget it, you can reset it from the login page with a link sent to your email.'
+          : 'This server can’t send email, so a forgotten password can’t be reset. Keep this one somewhere safe.'}
+      </p>
     </Section>
   );
 }

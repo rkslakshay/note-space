@@ -14,7 +14,7 @@ const DOCS = {
         'Your account: name, email address, a bcrypt hash of your password (never the password itself), when you joined, and your theme and layout preferences.',
         'What you write: notes, their earlier versions, folders, tags, and the images and PDFs you attach, with their original file names.',
         'Security records: your signed-in sessions (when they started and were last active, and the browser’s user-agent string, so you can recognise them), a history of security events such as sign-ins, failed attempts and setting changes (kept 180 days), identifiers of signed-out sessions until they would have expired, and short-lived counters used to limit repeated attempts (stored as one-way hashes, not as email or IP addresses).',
-        'If you use email verification or two-step sign-in: one-way hashes of the codes we email you and of your recovery codes, never the codes themselves. Emails are sent through the email provider the operator has configured (for example Mailjet), which receives your address and the message.',
+        'If you use two-step sign-in or reset your password: one-way hashes of the codes and reset links we email you and of your recovery codes, never the codes or links themselves. Emails are sent through the email provider the operator has configured (for example Mailjet), which receives your address and the message. Email is used only for sign-in codes, password resets and security notices; your address is never verified or used for anything else.',
       ]],
       ['What it does not do', [
         'No advertising, no analytics, no selling or sharing of your data.',
@@ -36,7 +36,7 @@ const DOCS = {
     sections: [
       ['Using NoteSpace', [
         'NoteSpace is a free, personal notebook. Use it for your own notes, and don’t use it to store anything illegal or to attack the service or other people.',
-        'Keep your password safe: anyone who has it can read your notes. There is no email-based password reset yet.',
+        'Keep your password safe: anyone who has it can read your notes. If you forget it, you can reset it with a link sent to your email, when the server has email set up. Anyone who controls your inbox could do the same, so keep that secure too.',
       ]],
       ['Your content', [
         'What you write and upload stays yours. The service only processes it to store it, show it to you and give it back to you in exports.',

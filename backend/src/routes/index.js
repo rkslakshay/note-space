@@ -9,6 +9,7 @@ import { config } from '../config.js';
 import { HttpError } from '../lib/httpError.js';
 import { storage } from '../storage/index.js';
 import { runMaintenance } from '../services/maintenance.js';
+import { TOKEN_PATTERN } from '../services/passwordReset.js';
 import * as auth from '../controllers/authController.js';
 import * as notes from '../controllers/notesController.js';
 import * as folders from '../controllers/foldersController.js';
@@ -91,7 +92,11 @@ const schemas = {
     z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }),
     z.object({ recoveryCode: z.string().trim().min(10, 'Enter a recovery code').max(20) }),
   ], { error: 'Enter the 6-digit code or a recovery code' }),
-  emailChange: z.object({ newEmail: email, password: existingPassword }),
+  forgotPassword: z.object({ email }),
+  resetPassword: z.object({
+    token: z.string().regex(TOKEN_PATTERN, 'This reset link is incomplete. Open it again from the email.'),
+    password: newPassword,
+  }),
   securityChallenge: z.object({ action: z.enum(['mfa_enable', 'mfa_disable', 'recovery_codes']), password: existingPassword }),
   mfaDisable: z.union([
     z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }),
@@ -109,6 +114,10 @@ router.get('/auth/features', auth.features);
 // Second step of a two-step sign-in. Limited per IP; each challenge also allows only 5 tries.
 router.post('/auth/mfa/verify', rateLimit({ name: 'mfa' }), validate(schemas.loginCode), auth.verifyLoginCode);
 router.post('/auth/mfa/resend', rateLimit({ name: 'mfa' }), auth.resendLoginCode);
+// Forgotten passwords. Requests are limited per IP here and per address in the controller; a reset
+// link holds 256 random bits, so the per-IP limit on using one is only a brake on noise.
+router.post('/auth/password/forgot', rateLimit({ name: 'password-forgot' }), validate(schemas.forgotPassword), auth.forgotPassword);
+router.post('/auth/password/reset', rateLimit({ name: 'password-reset' }), validate(schemas.resetPassword), auth.resetPassword);
 
 // Daily housekeeping, called by Vercel Cron with "Authorization: Bearer <CRON_SECRET>". Disabled
 // unless CRON_SECRET is set.
@@ -144,10 +153,6 @@ router.get('/account/export/summary', dataExport.exportSummary);
 // Security. Each emailed code costs a send, so sends are limited per account as well.
 const mailSends = rateLimit({ name: 'mail-send', windowMs: 60 * 60 * 1000, max: 10, key: (req) => req.userId, message: 'Too many emails sent. Please try again later.' });
 router.get('/account/security', security.securityOverview);
-router.post('/account/email/verification', mailSends, security.sendVerificationCode);
-router.post('/account/email/verify', passwordAttempts, validate(schemas.code), security.verifyEmail);
-router.post('/account/email/change', passwordAttempts, mailSends, validate(schemas.emailChange), security.startEmailChange);
-router.post('/account/email/change/confirm', passwordAttempts, validate(schemas.code), security.confirmEmailChange);
 router.post('/account/security/challenge', passwordAttempts, mailSends, validate(schemas.securityChallenge), security.startSecurityChallenge);
 router.post('/account/mfa/enable', passwordAttempts, validate(schemas.code), security.enableMfa);
 router.post('/account/mfa/disable', passwordAttempts, validate(schemas.mfaDisable), security.disableMfa);

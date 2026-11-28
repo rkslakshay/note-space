@@ -67,12 +67,12 @@ if (isServerless && rateLimitStore !== 'database') {
 }
 if (env.CRON_SECRET && env.CRON_SECRET.length < 16) fail('CRON_SECRET must be at least 16 characters.');
 
-// Email (verification codes, sign-in codes): "mailjet" sends for real; "console" (development only)
+// Email (two-step sign-in codes, password reset links): "mailjet" sends for real; "console" (development only)
 // prints messages to the server log; "outbox" (tests only) writes them to MAIL_OUTBOX_DIR; "none"
 // turns email features off. Production never prints or files codes.
 const mailDriver = env.MAIL_DRIVER || (isProd ? 'none' : 'console');
 if (!['mailjet', 'console', 'outbox', 'none'].includes(mailDriver)) fail('MAIL_DRIVER must be "mailjet", "console", "outbox" or "none".');
-if (isProd && (mailDriver === 'console' || mailDriver === 'outbox')) fail(`MAIL_DRIVER=${mailDriver} would expose sign-in codes; it is for development and tests only.`);
+if (isProd && (mailDriver === 'console' || mailDriver === 'outbox')) fail(`MAIL_DRIVER=${mailDriver} would expose sign-in codes and reset links; it is for development and tests only.`);
 if (mailDriver === 'mailjet') {
   for (const key of ['MAILJET_API_KEY', 'MAILJET_API_SECRET', 'MAIL_FROM_EMAIL']) if (!env[key]) fail(`MAIL_DRIVER=mailjet needs ${key}.`);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.MAIL_FROM_EMAIL)) fail('MAIL_FROM_EMAIL must be an email address (a sender validated in Mailjet).');

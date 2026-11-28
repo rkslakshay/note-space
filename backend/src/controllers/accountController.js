@@ -55,7 +55,13 @@ export async function changePassword(req, res) {
     throw err;
   }
   // Every other session died with the token version; mark them ended in the session list too.
-  await prisma.userSession.updateMany({ where: { userId: req.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  // Outstanding reset links and half-finished two-step sign-ins (started with the old password) die too.
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.userSession.updateMany({ where: { userId: req.userId, revokedAt: null }, data: { revokedAt: now } }),
+    prisma.passwordResetToken.updateMany({ where: { userId: req.userId, usedAt: null }, data: { usedAt: now } }),
+    prisma.authChallenge.updateMany({ where: { userId: req.userId, purpose: 'login', consumedAt: null }, data: { consumedAt: now } }),
+  ]);
   await startSession(req, res, { id: req.userId, tokenVersion: user.tokenVersion });
   await recordEvent(req.userId, 'password_changed', req);
   res.json({ ok: true });

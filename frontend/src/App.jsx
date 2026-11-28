@@ -12,7 +12,8 @@ import NotesPage from './pages/NotesPage';
 const NotePage = lazy(() => import('./pages/NotePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const MfaPage = lazy(() => import('./pages/MfaPage'));
-const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'));
 // Public pages are separate chunks: the app doesn't download them, and they don't download the app's pages.
 const Landing = lazy(() => import('./pages/Landing'));
 const LegalPage = lazy(() => import('./pages/LegalPage'));
@@ -35,12 +36,15 @@ function RequireAuth({ children }) {
   return children;
 }
 
+// Only paths inside the app: "//host" or "/\host" would be read by the browser as another site.
+const safeReturnPath = (from) => (typeof from === 'string' && /^\/(?![/\\])/.test(from) ? from : '/');
+
 function GuestOnly({ children }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return <PageLoader fullScreen />;
   // Logging in lands here first, so this is what returns people to the page they were on.
-  return user ? <Navigate to={location.state?.from || '/'} replace /> : children;
+  return user ? <Navigate to={safeReturnPath(location.state?.from)} replace /> : children;
 }
 
 export default function App() {
@@ -51,7 +55,9 @@ export default function App() {
       <Route path="/terms" element={publicPage(<LegalPage doc="terms" />)} />
       <Route path="/login" element={<GuestOnly><AuthPage mode="login" /></GuestOnly>} />
       <Route path="/login/verify" element={<GuestOnly>{publicPage(<MfaPage />)}</GuestOnly>} />
-      <Route path="/verify-email" element={<RequireAuth>{publicPage(<VerifyEmailPage />)}</RequireAuth>} />
+      <Route path="/forgot-password" element={<GuestOnly>{publicPage(<ForgotPasswordPage />)}</GuestOnly>} />
+      {/* Not guest-only: a reset link may be opened in a browser where someone is signed in. */}
+      <Route path="/reset-password" element={publicPage(<ResetPasswordPage />)} />
       <Route path="/register" element={<GuestOnly><AuthPage mode="register" /></GuestOnly>} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
         <Route index element={<Dashboard />} />

@@ -23,6 +23,12 @@ export const attachmentUrl = (id, download = false) => `/api/attachments/${id}/f
 // The server's per-field detail for a validation failure, if any: { field, message }.
 export const fieldError = (err) => err?.response?.data?.details?.[0];
 
+// Forgotten passwords: ask for a link by email, then set a new password with the link's token.
+export const passwordApi = {
+  forgot: (email) => api.post('/auth/password/forgot', { email }).then((r) => r.data),
+  reset: (token, password) => api.post('/auth/password/reset', { token, password }).then((r) => r.data),
+};
+
 // Second step of a two-step sign-in (the pending login is identified by an httpOnly cookie).
 export const mfaApi = {
   verify: (body) => api.post('/auth/mfa/verify', body).then((r) => r.data),
@@ -31,10 +37,6 @@ export const mfaApi = {
 
 export const securityApi = {
   overview: () => api.get('/account/security').then((r) => r.data.security),
-  sendVerification: () => api.post('/account/email/verification').then((r) => r.data),
-  verifyEmail: (code) => api.post('/account/email/verify', { code }).then((r) => r.data.user),
-  startEmailChange: (newEmail, password) => api.post('/account/email/change', { newEmail, password }).then((r) => r.data),
-  confirmEmailChange: (code) => api.post('/account/email/change/confirm', { code }).then((r) => r.data.user),
   challenge: (action, password) => api.post('/account/security/challenge', { action, password }).then((r) => r.data),
   enableMfa: (code) => api.post('/account/mfa/enable', { code }).then((r) => r.data.recoveryCodes),
   disableMfa: (body) => api.post('/account/mfa/disable', body),

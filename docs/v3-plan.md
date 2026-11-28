@@ -10,7 +10,7 @@ Written November 2026, at the start of the v3 work (branch `v3-product-experienc
 
 - MFA must not issue the normal session cookie before the second factor. Plan: password success returns a short-lived, single-purpose *login challenge* token (separate signing key, as with upload tokens), stored server-side so it can be consumed exactly once.
 - OTPs are stored hashed (HMAC with a server key), compared in constant time, expire in 10 minutes, allow 5 attempts, and resends have a cooldown. All counters use the shared `RateLimit` store, so they hold across serverless instances.
-- Email verification and recovery must not reveal whether an address has an account (same response either way).
+- Password recovery must not reveal whether an address has an account (same response either way).
 - Sensitive security changes (enable/disable MFA, change phone, connect storage) need recent reauthentication: password or OTP within the last 10 minutes.
 - OAuth tokens for Google/Microsoft are encrypted at rest (AES-256-GCM with a key from `TOKEN_ENCRYPTION_KEY`), never sent to the browser, deleted on disconnect and on account deletion.
 
@@ -40,9 +40,17 @@ Written November 2026, at the start of the v3 work (branch `v3-product-experienc
 | --- | --- | --- |
 | 1 | Audit, research, plan | Done |
 | 2 | Landing page, legal pages | Done (this branch) |
-| 3 | Authenticated UI pass: dashboard, lists, editor, history, settings, auth screens, states | Next |
-| 4 | Email verification, email MFA, security settings, recovery, events; phone MFA interface (disabled) | Needs a decision on the email provider |
-| 5 | Connected storage: OAuth (state + PKCE), encrypted tokens, Drive picker import, export to Drive/OneDrive app folder | Needs Google/Microsoft app registrations by you |
-| 6 | Security hardening review | After 4-5 |
-| 7 | Tests: new suites per feature, mock OAuth and email providers, all existing suites | Continuous |
-| 8 | Docs and final report | Last |
+| 3 | Authenticated UI pass: dashboard, lists, editor, history, settings, auth screens, states | Done (`0c3cde4`) |
+| 4 | Email MFA, security settings, recovery codes, sessions, events (email verification was built, then removed in phase 5 at the owner's request) | Done (`de8bdfa`) |
+| 5 | Password recovery by email, removal of email verification and email change, authentication security audit | Done (this phase) |
+| 6 | Connected storage: OAuth (state + PKCE), encrypted tokens, Drive picker import, export to Drive/OneDrive app folder | Needs Google/Microsoft app registrations by you |
+| 7 | Further security hardening review | After 6 |
+| 8 | Tests: new suites per feature, mock OAuth and email providers, all existing suites | Continuous |
+| 9 | Docs and final report | Last |
+
+## Phase 5 decisions (November 2026)
+
+- **No email verification.** Registration signs the user in immediately; nothing asks them to confirm their address. `User.emailVerifiedAt` was dropped (migration `20261129090000_password_reset`, documented there: nothing read it any more and it held only confirmation times). The verification and email-change endpoints, screens, reminder and status badges were removed. Email change went with it because it depended on confirming the new address; the address is now fixed.
+- **Two-step sign-in stays optional** and needs no verified address: turning it on emails a code to the account's address first, which shows that inbox can receive codes. The settings page says so before it is turned on.
+- **Password recovery** uses a 256-bit link in the URL fragment, stored as an HMAC, single-use, 30 minutes, with fixed-time identical answers and per-address limits (see README, "Email").
+- The database changes are in `PasswordResetToken` (new) and the dropped column; Phase 1's planned `phone*`, `mfaMethod`, `OtpChallenge` and `ConnectedAccount` columns/tables were never created (`AuthChallenge` replaced `OtpChallenge`).

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, Copy, Download, KeyRound, LogOut, Mail, Monitor, RotateCcw, ShieldCheck, ShieldOff, Smartphone,
 } from 'lucide-react';
@@ -32,14 +31,16 @@ const EVENT_LABELS = {
   mfa_failed: 'Wrong sign-in code entered',
   mfa_enabled: 'Two-step sign-in turned on',
   mfa_disabled: 'Two-step sign-in turned off',
-  email_verified: 'Email verified',
-  email_changed: 'Email address changed',
   recovery_code_used: 'Recovery code used',
   recovery_codes_regenerated: 'New recovery codes created',
   password_changed: 'Password changed',
+  password_reset_requested: 'Password reset link requested',
+  password_reset: 'Password reset with an emailed link',
   session_revoked: 'A session was signed out',
   sessions_revoked: 'Signed out of all other sessions',
 };
+// Older entries may name events this list no longer has: show them readably anyway.
+const eventLabel = (type) => EVENT_LABELS[type] || (type.charAt(0).toUpperCase() + type.slice(1)).replace(/_/g, ' ');
 const WARNING_EVENTS = new Set(['login_failed', 'mfa_failed']);
 
 // Recovery codes are shown exactly once: copy or download them before closing.
@@ -196,89 +197,6 @@ function StepUpDialog({ open, onClose, title, description, action, confirmLabel,
   );
 }
 
-function EmailChangeDialog({ open, onClose }) {
-  const { setUser } = useAuth();
-  const [step, setStep] = useState('form');
-  const [form, setForm] = useState({ newEmail: '', password: '' });
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState(null);
-  const [error, setError] = useState('');
-  const [fieldErr, setFieldErr] = useState({});
-  const [busy, setBusy] = useState(false);
-  const wait = useSecondsUntil(sent?.resendAvailableAt);
-
-  useEffect(() => {
-    if (open) { setStep('form'); setForm({ newEmail: '', password: '' }); setCode(''); setSent(null); setError(''); setFieldErr({}); }
-  }, [open]);
-
-  const start = async (e) => {
-    e?.preventDefault();
-    setBusy(true); setError(''); setFieldErr({});
-    try {
-      setSent(await securityApi.startEmailChange(form.newEmail.trim(), form.password));
-      setStep('code');
-    } catch (err) {
-      const f = fieldError(err);
-      if (f?.field === 'password') setFieldErr({ password: 'Incorrect password' });
-      else if (f?.field === 'newEmail') setFieldErr({ newEmail: f.message });
-      else setError(errorMessage(err));
-    } finally { setBusy(false); }
-  };
-
-  const confirm = async (value) => {
-    const c = value ?? code;
-    if (!/^\d{6}$/.test(c)) { setFieldErr({ code: 'Enter the 6-digit code from the email.' }); return; }
-    setBusy(true); setError(''); setFieldErr({});
-    try {
-      setUser(await securityApi.confirmEmailChange(c));
-      onClose(true);
-    } catch (err) {
-      if (codeReason(err) === 'incorrect') setFieldErr({ code: errorMessage(err) }); else setError(errorMessage(err));
-      setCode('');
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <Modal open={open} onClose={() => !busy && onClose(false)} size="md" labelledBy="email-change-title">
-      <div className="p-5">
-        <DialogHeader id="email-change-title" title="Change your email" description="Your address changes once you confirm the new one with a code. We’ll let your current address know." />
-        <div className="mt-4 space-y-4">
-          {error && <Notice>{error}</Notice>}
-          {step === 'form' ? (
-            <form onSubmit={start} className="space-y-4" noValidate>
-              <Field id="new-email" label="New email address" error={fieldErr.newEmail}>
-                {(props) => <input {...props} autoFocus type="email" autoComplete="email" className="input" value={form.newEmail} onChange={(e) => setForm((f) => ({ ...f, newEmail: e.target.value }))} />}
-              </Field>
-              <Field id="email-password" label="Your password" error={fieldErr.password}>
-                {(props) => <PasswordInput {...props} autoComplete="current-password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} />}
-              </Field>
-              <DialogFooter>
-                <Button onClick={() => onClose(false)}>Cancel</Button>
-                <Button type="submit" variant="primary" loading={busy} disabled={!form.newEmail || !form.password}>Send code</Button>
-              </DialogFooter>
-            </form>
-          ) : (
-            <form onSubmit={(e) => { e.preventDefault(); confirm(); }} className="space-y-4" noValidate>
-              <p className="text-[13px] text-fg-2">We sent a code to <span className="font-medium">{sent?.email}</span>.</p>
-              <Field id="email-code" label="Code" error={fieldErr.code}>
-                {(props) => <CodeInput {...props} autoFocus value={code} onChange={setCode} onComplete={(v) => confirm(v)} disabled={busy} />}
-              </Field>
-              <button type="button" onClick={start} disabled={wait > 0 || busy}
-                className="inline-flex items-center gap-1.5 rounded text-[13px] font-medium text-accent-text hover:underline disabled:cursor-default disabled:text-fg-4 disabled:no-underline">
-                <RotateCcw size={13} aria-hidden="true" />{wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
-              </button>
-              <DialogFooter>
-                <Button onClick={() => onClose(false)}>Cancel</Button>
-                <Button type="submit" variant="primary" loading={busy}>Change email</Button>
-              </DialogFooter>
-            </form>
-          )}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 function Sub({ title, children }) {
   return (
     <div className="border-t border-line pt-5 first:border-t-0 first:pt-0">
@@ -291,12 +209,11 @@ function Sub({ title, children }) {
 export default function SecuritySection() {
   const { user, setUser, logout } = useAuth();
   const { toast, confirm } = useUI();
-  const navigate = useNavigate();
   const [security, setSecurity] = useState(null);
   const [sessions, setSessions] = useState(null);
   const [events, setEvents] = useState(null);
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState(null); // enable | disable | codes | email
+  const [dialog, setDialog] = useState(null); // enable | disable | codes
 
   const load = useCallback(async () => {
     try {
@@ -332,7 +249,7 @@ export default function SecuritySection() {
 
   if (!security) {
     return (
-      <Section id="security" title="Security" description="Email verification, two-step sign-in and where you’re signed in.">
+      <Section id="security" title="Security" description="Two-step sign-in, recovery codes and where you’re signed in.">
         {error ? <Notice action={<Button size="sm" onClick={load}>Try again</Button>}>{error}</Notice> : <div className="flex h-24 items-center text-fg-3"><Spinner /></div>}
       </Section>
     );
@@ -340,23 +257,9 @@ export default function SecuritySection() {
 
   const mailOff = !security.emailDelivery;
   return (
-    <Section id="security" title="Security" description="Email verification, two-step sign-in and where you’re signed in.">
+    <Section id="security" title="Security" description="Two-step sign-in, recovery codes and where you’re signed in.">
       <div className="space-y-6">
-        {mailOff && <Notice tone="warning">This NoteSpace server can’t send email yet, so email verification and two-step sign-in aren’t available.</Notice>}
-
-        <Sub title="Email">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="min-w-0 break-all text-sm text-fg">{security.email}</span>
-            {security.emailVerified
-              ? <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success-text"><CheckCircle2 size={12} aria-hidden="true" />Verified</span>
-              : <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning-text"><AlertTriangle size={12} aria-hidden="true" />Not verified</span>}
-          </div>
-          {security.pendingEmail && <p className="mt-1.5 text-xs text-fg-3">Waiting for confirmation from {security.pendingEmail}.</p>}
-          <div className="mt-3 flex flex-wrap gap-2">
-            {!security.emailVerified && <Button size="sm" variant="primary" icon={Mail} disabled={mailOff} onClick={() => navigate('/verify-email')}>Verify email</Button>}
-            <Button size="sm" disabled={mailOff} onClick={() => setDialog('email')}>Change email</Button>
-          </div>
-        </Sub>
+        {mailOff && <Notice tone="warning">This NoteSpace server can’t send email, so two-step sign-in isn’t available.</Notice>}
 
         <Sub title="Two-step sign-in">
           <p className="text-[13px] leading-relaxed text-fg-2">
@@ -364,11 +267,15 @@ export default function SecuritySection() {
               ? 'On. After your password, we email you a code to finish signing in.'
               : 'Off. Turn it on to require a code from your email as well as your password.'}
           </p>
-          {!security.emailVerified && !security.mfaEnabled && !mailOff && <p className="mt-1.5 text-xs text-fg-3">Verify your email first: codes are sent there.</p>}
+          {!security.mfaEnabled && !mailOff && (
+            <p className="mt-1.5 text-xs leading-relaxed text-fg-3">
+              Codes go to <span className="font-medium text-fg-2">{security.email}</span>, so you’ll need access to that inbox every time you sign in. Turning it on sends a code there first, and gives you recovery codes for when email can’t reach you.
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-2">
             {security.mfaEnabled
               ? <Button id="mfa-toggle" size="sm" icon={ShieldOff} onClick={() => setDialog('disable')}>Turn off</Button>
-              : <Button id="mfa-toggle" size="sm" variant="primary" icon={ShieldCheck} disabled={mailOff || !security.emailVerified} onClick={() => setDialog('enable')}>Turn on</Button>}
+              : <Button id="mfa-toggle" size="sm" variant="primary" icon={ShieldCheck} disabled={mailOff} onClick={() => setDialog('enable')}>Turn on</Button>}
           </div>
           {security.mfaEnabled && (
             <div className="mt-4 rounded-control border border-line p-3.5">
@@ -410,7 +317,7 @@ export default function SecuritySection() {
               {events.slice(0, 12).map((e) => (
                 <li key={e.id} className="flex items-baseline justify-between gap-3 py-1 text-[13px]">
                   <span className={WARNING_EVENTS.has(e.type) ? 'font-medium text-danger-text' : 'text-fg-2'}>
-                    {EVENT_LABELS[e.type] || e.type}
+                    {eventLabel(e.type)}
                     {e.userAgent && <span className="text-fg-3"> · {describeDevice(e.userAgent)}</span>}
                   </span>
                   <time className="shrink-0 text-xs text-fg-3" dateTime={e.createdAt} title={formatDateTime(e.createdAt)}>{timeAgo(e.createdAt)}</time>
@@ -422,7 +329,7 @@ export default function SecuritySection() {
       </div>
 
       <StepUpDialog open={dialog === 'enable'} onClose={closeDialog} action="mfa_enable"
-        title="Turn on two-step sign-in" description="You’ll need a code from your email each time you sign in. First, confirm it’s you."
+        title="Turn on two-step sign-in" description={`You’ll need a code sent to ${security.email} each time you sign in. First, confirm it’s you; we’ll send a code to that address.`}
         confirmLabel="Turn on" onCode={async (code) => { const codes = await securityApi.enableMfa(code); setUser({ ...user, mfaEnabled: true }); return codes; }} />
       <StepUpDialog open={dialog === 'disable'} onClose={closeDialog} action="mfa_disable"
         title="Turn off two-step sign-in?" description="Signing in will need only your password. Your recovery codes will stop working."
@@ -431,7 +338,6 @@ export default function SecuritySection() {
       <StepUpDialog open={dialog === 'codes'} onClose={closeDialog} action="recovery_codes"
         title="Create new recovery codes" description="Your current recovery codes will stop working."
         confirmLabel="Create codes" onCode={(code) => securityApi.regenerateCodes(code)} />
-      <EmailChangeDialog open={dialog === 'email'} onClose={(changed) => { closeDialog(changed); if (changed) toast('Email address changed'); }} />
     </Section>
   );
 }

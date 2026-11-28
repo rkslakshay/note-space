@@ -8,11 +8,13 @@ import {
   CODE_TTL_MS, checkChallenge, consumeChallenge, issueChallenge, maskEmail, recordEvent, resendChallenge, secretMatches, useRecoveryCode,
 } from '../services/security.js';
 import { attemptLimiter } from '../middleware/rateLimit.js';
+import { keepAlive, sleep } from '../lib/background.js';
+import { findUsableToken, resetPassword as applyReset, sendResetLink } from '../services/passwordReset.js';
 import { config } from '../config.js';
 
-export const publicUser = { id: true, name: true, email: true, createdAt: true, theme: true, notesView: true, emailVerifiedAt: true, mfaEnabled: true };
-export const toPublicUser = ({ id, name, email, createdAt, theme, notesView, emailVerifiedAt, mfaEnabled }) => ({
-  id, name, email, createdAt, preferences: { theme, notesView }, emailVerified: !!emailVerifiedAt, mfaEnabled: !!mfaEnabled,
+export const publicUser = { id: true, name: true, email: true, createdAt: true, theme: true, notesView: true, mfaEnabled: true };
+export const toPublicUser = ({ id, name, email, createdAt, theme, notesView, mfaEnabled }) => ({
+  id, name, email, createdAt, preferences: { theme, notesView }, mfaEnabled: !!mfaEnabled,
 });
 
 // Between the password and the second step, the login is tied to this browser by an httpOnly cookie
@@ -40,17 +42,9 @@ export async function register(req, res) {
   if (existing) throw new HttpError(409, 'An account with this email already exists');
   const passwordHash = await bcrypt.hash(password, 12);
   const user = await prisma.user.create({ data: { name, email, passwordHash }, select: publicUser });
+  // Signed in straight away: there is no email verification step.
   await startSession(req, res, user);
-  // Ask the new user to confirm their address. Email may be unavailable (no provider configured);
-  // the account works anyway, but email-based security stays off until the address is verified.
-  let verification = { sent: false };
-  if (mail.available) {
-    const { sent, expiresAt, resendAvailableAt } = await issueChallenge({
-      userId: user.id, purpose: 'verify_email', email: user.email, message: (code) => templates.verifyEmail(user.name, code),
-    });
-    verification = { sent, expiresAt, resendAvailableAt };
-  }
-  res.status(201).json({ user: toPublicUser(user), verification });
+  res.status(201).json({ user: toPublicUser(user) });
 }
 
 export async function login(req, res) {
@@ -63,13 +57,14 @@ export async function login(req, res) {
   const user = await prisma.user.findUnique({ where: { email } });
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
   if (!user || !ok) {
-    if (user) await recordEvent(user.id, 'login_failed', req);
+    // Not awaited: an extra write only for existing accounts would make them answer measurably slower.
+    if (user) keepAlive(recordEvent(user.id, 'login_failed', req));
     throw new HttpError(401, 'Invalid email or password');
   }
   await loginAttempts.clear(email);
 
   // Two-step sign-in: no session yet, only a challenge bound to this browser. The code goes to the
-  // account's verified address; recovery codes work even if that email can't be received.
+  // account's email address; recovery codes work even if that email can't be received.
   if (user.mfaEnabled) {
     const secret = crypto.randomBytes(32).toString('base64url');
     const { challenge, sent, expiresAt, resendAvailableAt } = await issueChallenge({
@@ -148,6 +143,43 @@ export async function me(req, res) {
 // What this server can do, for the sign-up and sign-in screens (no account details).
 export function features(_req, res) {
   res.json({ features: { emailDelivery: mail.available } });
+}
+
+// --- Forgotten passwords ---
+
+// Every answer takes this long, whether or not the email has an account (and however long sending
+// takes), so neither the reply nor its timing says which addresses are registered.
+const RESET_REPLY_MS = 1000;
+// Per address, whether or not it has an account (so the limit itself reveals nothing).
+const resetRequests = attemptLimiter({ name: 'reset-email', windowMs: 60 * 60 * 1000, max: 3 });
+const NO_RESET = 'Password reset by email isn’t available on this NoteSpace server. Ask its administrator to set up email.';
+
+export async function forgotPassword(req, res) {
+  if (!mail.available) throw new HttpError(503, NO_RESET);
+  const { email } = req.body;
+  const retryAfter = await resetRequests.take(email);
+  if (retryAfter) {
+    res.setHeader('Retry-After', retryAfter);
+    throw new HttpError(429, 'Too many reset requests for this address. Please try again later.');
+  }
+  // Runs alongside the fixed wait; if sending is slow, it carries on after the reply.
+  keepAlive(sendResetLink(email, req));
+  await sleep(RESET_REPLY_MS);
+  res.status(202).json({ ok: true, expiresInMinutes: 30 });
+}
+
+// Sets a new password from a reset link, then signs out everywhere: the user logs in again with it.
+export async function resetPassword(req, res) {
+  const { token, password } = req.body;
+  const { userId } = await findUsableToken(token);
+  const passwordHash = await bcrypt.hash(password, 12);
+  const user = await applyReset({ token, userId, passwordHash });
+  clearSession(res);
+  clearMfaCookie(res);
+  await loginAttempts.clear(user.email);
+  await recordEvent(user.id, 'password_reset', req);
+  keepAlive(mail.send({ to: user.email, ...templates.passwordChanged(user.name) }).catch((err) => console.error(`Password reset notice not sent: ${err.message}`)));
+  res.json({ ok: true });
 }
 
 export function purgeExpiredRevocations() {

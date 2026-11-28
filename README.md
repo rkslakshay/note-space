@@ -38,7 +38,7 @@ The frontend has no environment variables: it always calls the API at the relati
 | `TRUST_PROXY` | no | Number of reverse proxies in front of the app (default `0`). Set `1` behind nginx/Caddy/a load balancer so rate limiting sees real client IPs. Leave `0` if clients connect directly, or clients could fake their IP |
 | `AUTH_RATE_LIMIT` | no | Login/register attempts per IP per 15 minutes, and password checks (change password, delete account) per user per 15 minutes (default `20`) |
 | `LOGIN_ACCOUNT_LIMIT` | no | Login attempts per account (email) per 15 minutes, from any number of IPs; a successful login resets it (default `10`) |
-| `MAIL_DRIVER` | no | `mailjet`, `console` (development: emails printed in the server terminal), `none` (email features off). Defaults: `console` in development, `none` in production. Production refuses `console` and the test-only `outbox` |
+| `MAIL_DRIVER` | no | `mailjet`, `console` (development: emails, including codes and reset links, printed in the server terminal), `none` (email features off: no two-step sign-in or password reset). Defaults: `console` in development, `none` in production. Production refuses `console` and the test-only `outbox` |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | with Mailjet | API key pair from Mailjet (server-side only) |
 | `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | with Mailjet | A sender address validated in Mailjet, and the name shown (default `NoteSpace`) |
 | `EXPORT_RATE_LIMIT` | no | Data exports per user per hour (default `10`) |
@@ -178,36 +178,50 @@ NoteSpace has not been deployed anywhere by this repository's tooling; these are
 
 On every later release: back up, deploy the code, `npx prisma migrate deploy`, restart, check `/api/health`.
 
-## Email, verification and two-step sign-in
+## Email: two-step sign-in and password recovery
 
-**What users get.** New accounts are asked to confirm their address with a 6-digit code (the app works meanwhile; a reminder stays on the dashboard). In *Settings → Security* they can turn on **two-step sign-in**: after the password, a code is emailed and only then is a session issued. Turning it on shows **10 recovery codes** once, for when email can't be received. The same page changes the email address (confirmed with a code sent to the new address; the old one is notified), lists **where you're signed in** with per-session sign-out and "sign out everywhere else", and shows **recent security activity** (sign-ins, failed attempts, code use, changes). There is no SMS or phone verification: no SMS provider offers a lasting free tier.
+**What users get.**
+
+- **Registration needs no email verification.** A new account is signed in and usable immediately; NoteSpace never asks anyone to confirm their address.
+- **Forgot password.** The login page links to *Forgot password?*: enter the account's email and, if an account uses it, a link to choose a new password is emailed. The link works once and expires after 30 minutes. After a reset every device is signed out and the user logs in again with the new password; they are not signed in automatically.
+- **Optional two-step sign-in** (*Settings → Security*): after the password, a 6-digit code is emailed and only then is a session issued. Turning it on sends a code to the account's address first, so it only works if that inbox can receive it, and shows **10 recovery codes** once, for when email can't be received.
+- The same page lists **where you're signed in** (per-session sign-out and "sign out everywhere else") and **recent security activity** (sign-ins, failed attempts, code use, password resets, changes).
+- The email address can't be changed (that would need confirming the new address, which NoteSpace deliberately doesn't do). There is no SMS or phone verification: no SMS provider offers a lasting free tier.
+
+Email is used only for two-step sign-in codes, reset links and security notices (a notice after each password reset).
 
 **How it is protected.**
 
 | Protection | Detail |
 | --- | --- |
+| Reset requests | The same answer (`202`, identical body) whether or not the address has an account, always after the same fixed delay (1 s, with sending carried on in the background if slower), so neither the reply nor its timing reveals which addresses are registered. Limited to 3 links an hour per address (counted for unregistered addresses too) and per IP, in the shared database store |
+| Reset links | 256 random bits in the URL fragment (`/reset-password#token=…`), so the token never reaches a server log, proxy or `Referer`; the page removes it from the address bar. Only an HMAC (keyed from `JWT_SECRET`) is stored. 30 minutes, one use; a newer link replaces older ones |
+| Using a link | One transaction holding the account row locked: the link is marked used by a conditional update (unused and unexpired), so of simultaneous uses exactly one wins, and two different links can't both succeed. It then invalidates every reset link, bumps the token version (every signed-in token dies), ends every listed session and any half-finished two-step sign-in. The reset browser's cookie is cleared too |
+| Password changes | Changing the password in settings also invalidates outstanding reset links and half-finished two-step sign-ins |
 | Codes | 6 digits from a cryptographic RNG; only an HMAC (keyed from `JWT_SECRET`, bound to the challenge id) is stored; expire after 10 minutes; one use |
 | Guessing | 5 tries per code, counted in the same atomic update that checks the code is still open, so parallel guesses get no extra tries; per-IP and per-account limits on top |
 | Resending | One code a minute, five per challenge, ten emails an hour per account; a new code invalidates the previous one |
 | Login binding | Between the password and the code, the login is tied to the browser by an httpOnly, `SameSite=Strict` cookie (`ns_mfa`, path `/api/auth`); the code alone is useless elsewhere. No session cookie exists until the second step succeeds |
 | Replay | Using a code is a single conditional update; of several simultaneous correct submissions exactly one succeeds |
 | Recovery codes | 10 × 10 characters (~50 bits each), stored as HMACs, single-use, regenerated only after password + emailed code |
-| Sensitive changes | Turning two-step sign-in on or off and new recovery codes need the password **and** a fresh emailed code (or, to turn it off without email access, the password and a recovery code); changing email needs the password and a code sent to the new address |
+| Sensitive changes | Turning two-step sign-in on or off and new recovery codes need the password **and** a fresh emailed code (or, to turn it off without email access, the password and a recovery code) |
 | Sessions | Each sign-in is listed (device from the user agent, last active); ending one revokes its token immediately; "sign out everywhere else" also ends sessions from before the list existed |
 | History | Event type, time and device only: never passwords, codes, recovery codes or tokens. Kept 180 days |
-| Logs | Production refuses the `console` mail driver, so codes are never printed; delivery failures are logged without the code |
+| Logs | Production refuses the `console` and `outbox` mail drivers, so codes and links are never printed or filed; delivery failures are logged without the code or link. Failed logins are recorded without delaying the answer, so existing accounts don't answer slower |
+
+A reset proves control of the inbox, the same factor two-step sign-in uses, so someone who controls a user's email can reset the password and then pass two-step sign-in. Two-step sign-in protects against a leaked password, not a compromised mailbox.
 
 **Setting up Mailjet (free plan: 6,000 emails a month, 200 a day, no card).**
 
 1. Create a free account at mailjet.com.
-2. In *Account settings → Senders & domains*, add and validate the address emails will come from (Mailjet sends it a confirmation link). With your own domain, also add its SPF and DKIM records there; that is what keeps codes out of spam folders.
+2. In *Account settings → Senders & domains*, add and validate the address emails will come from (Mailjet sends it a confirmation link). With your own domain, also add its SPF and DKIM records there; that is what keeps emails out of spam folders.
 3. In *Account settings → API keys*, copy the API key and secret key.
-4. Set `MAIL_DRIVER=mailjet`, `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAIL_FROM_EMAIL` (the validated sender) and optionally `MAIL_FROM_NAME`, on the server or in Vercel. Never in the frontend.
-5. Register a test account and check the code arrives (and where: inbox or spam).
+4. Set `MAIL_DRIVER=mailjet`, `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAIL_FROM_EMAIL` (the validated sender) and optionally `MAIL_FROM_NAME`, on the server or in Vercel. Never in the frontend. `CLIENT_ORIGIN` must be the app's public URL: reset links point there.
+5. Use *Forgot password?* on a test account and check the link arrives (and where: inbox or spam).
 
-Limits and caveats: 200 emails a day covers sign-ups, verifications and sign-ins for a small group; when exceeded, codes can't be sent until the next day (users with recovery codes can still sign in). Without a domain of your own, the sender is a single validated address: Mailjet warns that mail "From" a domain with a strict DMARC policy (it names Yahoo and AOL) bounces or lands in spam, and free webmail senders in general may be filtered, so test delivery before relying on it. Mailjet's free plan may add Mailjet branding to emails.
+Limits and caveats: 200 emails a day covers sign-ins and resets for a small group; when exceeded, emails can't be sent until the next day (users with recovery codes can still sign in; reset requests still get the same answer but no email). Without a domain of your own, the sender is a single validated address: Mailjet warns that mail "From" a domain with a strict DMARC policy (it names Yahoo and AOL) bounces or lands in spam, and free webmail senders in general may be filtered, so test delivery before relying on it. Mailjet's free plan may add Mailjet branding to emails.
 
-**Without email** (`MAIL_DRIVER=none`, the production default): registration and sign-in work as before, verification and two-step sign-in are shown as unavailable, and nothing pretends to send.
+**Without email** (`MAIL_DRIVER=none`, the production default): registration and sign-in work as before; *Forgot password?* explains that resets aren't available on this server (a `503`, the same for every address); two-step sign-in is shown as unavailable; nothing pretends to send.
 
 ## Free deployment (Vercel + Supabase)
 
@@ -346,7 +360,8 @@ npm run test:account                                                      # star
 - `tests/security.test.mjs` – JWT tampering, token revocation, CSRF, injection, IDOR on every resource, upload validation, quotas, rate limits, concurrency, pagination.
 - `tests/versions.test.mjs` – version history: snapshots, duplicates, interval, listing, isolation, auth, validation, restore, concurrency races, retention, Trash and permanent deletion.
 - `tests/account.test.mjs` – profile, password change, session invalidation, preferences, export (contents, integrity, isolation, safe file names, secrets, limits), account deletion (cascade, file cleanup, other users, simultaneous uploads), orphan cleanup, database failure. It uses a temporary upload folder, and deletes most of the accounts it creates.
-- `tests/mfa.test.mjs` – email verification, two-step sign-in, recovery codes, email change, sessions and security history: expiry, reuse, replay, brute force, parallel guessing, resend limits, login binding, isolation, CSRF, configuration guards, a server without email, and production serverless instances sending through the real Mailjet driver to a local stand-in for Mailjet's Send API (codes are read from a test outbox or the stand-in, never printed). Run with `npm run test:mfa` (ports 4460-4466).
+- `tests/mfa.test.mjs` – registration without email verification (no code, no email, removed endpoints gone), two-step sign-in, recovery codes, sessions and security history: expiry, reuse, replay, brute force, parallel guessing, resend limits, login binding, isolation, CSRF, configuration guards, a server without email, and production serverless instances sending through the real Mailjet driver to a local stand-in for Mailjet's Send API (codes are read from a test outbox or the stand-in, never printed). Run with `npm run test:mfa` (ports 4460-4466).
+- `tests/passwordReset.test.mjs` – password recovery: identical, fixed-time answers for registered and unregistered addresses, hashed 256-bit single-use links in the URL fragment, expiry, newer links replacing older ones, invalid passwords, replay, five simultaneous uses of one link and two links used at once, sign-out everywhere (token version, session list, the resetting browser), outstanding links and half-finished two-step sign-ins invalidated, two-step sign-in still required afterwards, password changes invalidating links, isolation, per-address and per-IP limits shared across instances, CSRF, a server without email, Mailjet refusing, and no token or password in any log; plus registration without verification and accounts created before it. Run with `npm run test:reset` (ports 4470-4477).
 - `tests/serverless.test.mjs` – the Vercel entry point and configuration guards, direct uploads and signed downloads against a local stand-in for Supabase Storage (`tests/helpers/fakeSupabaseStorage.mjs`, written from Supabase's documented REST contract), token tampering and expiry, storage failures, quotas, export from object storage, limits and export locks shared across instances, the maintenance cron, a one-connection pool and database failure. Run with `npm run test:serverless` (ports 4450-4459).
 - `tests/production.test.mjs` – production server behaviour (static serving, caching, CSP, Secure cookie, CORS, startup validation). Start a server with `NODE_ENV=production CLIENT_ORIGIN=http://localhost:4300 PORT=4300` after building the frontend, then run `API_URL=http://localhost:4300/api CLIENT_ORIGIN=http://localhost:4300 npm run test:production`.
 
@@ -475,12 +490,12 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 | --- | --- | --- |
 | GET | `/health` | Liveness + database check |
 | POST | `/auth/register`, `/auth/login`, `/auth/logout` | Session |
-| GET | `/auth/me` | Current user, including `preferences`, `emailVerified`, `mfaEnabled` |
+| GET | `/auth/me` | Current user, including `preferences`, `mfaEnabled` |
 | GET | `/auth/features` | What the server offers (`emailDelivery`) |
 | POST | `/auth/mfa/verify`, `/auth/mfa/resend` | Second sign-in step (`{ code }` or `{ recoveryCode }`), bound to the `ns_mfa` cookie set by `/auth/login` |
-| GET | `/account/security` | Verification and two-step status, recovery codes left |
-| POST | `/account/email/verification`, `/account/email/verify` | Send / check an email verification code |
-| POST | `/account/email/change`, `/account/email/change/confirm` | Change email (`{ newEmail, password }`, then `{ code }` from the new address) |
+| POST | `/auth/password/forgot` | `{ email }`: emails a reset link if an account uses it; always `202` with the same body (`503` when the server has no email) |
+| POST | `/auth/password/reset` | `{ token, password }`: sets the new password from a reset link, signs out every session, clears this browser's cookie |
+| GET | `/account/security` | Two-step status, recovery codes left, whether email is available |
 | POST | `/account/security/challenge` | Email a code for `{ action: mfa_enable \| mfa_disable \| recovery_codes, password }` |
 | POST | `/account/mfa/enable`, `/account/mfa/disable`, `/account/mfa/recovery-codes` | With that code (disable also accepts password + recovery code) |
 | GET / DELETE | `/account/sessions`, `/account/sessions/:id` | List / end sessions; `POST /account/sessions/revoke-others` |
@@ -516,8 +531,9 @@ All endpoints are under `/api`; everything except register/login/logout/health r
 - Single-instance design: the login rate limiter is in memory and attachments are on local disk. To run several app instances, move rate limiting to a shared store (e.g. Redis) and attachments to shared/object storage.
 - The app and API must share one origin (the frontend calls `/api` relatively); hosting them on different domains is not supported.
 - No real-time multi-tab sync: if the same note is edited in two tabs, the second tab's save is rejected with a conflict and asks you to reload, instead of merging the edits.
-- No password reset by email yet: email verification and two-step sign-in exist, but a "forgot password" flow was out of scope for this phase. **A forgotten password can't be recovered by the user**; an administrator would have to set a new hash in the database. Adding it needs an email service, single-use expiring reset tokens and a verified email address, and should come before opening the app to the public.
-- No "log out everywhere" button; changing the password does it.
+- Password recovery needs email: on a server without an email provider (`MAIL_DRIVER=none`) a forgotten password can't be recovered by the user, and an administrator would have to set a new hash in the database. With email, anyone who controls a user's inbox can reset the password (and pass two-step sign-in, which uses the same inbox).
+- No email verification, by design: an account can be registered with an address its owner doesn't control. Mail for it (two-step codes, reset links) then goes to the real owner of that address, who could take the account over with a reset. Email addresses can't be changed.
+- Registration says when an email address is already taken (`409`), so it reveals which addresses have accounts; it is rate-limited per IP. Hiding it would need a confirmation email before the account exists, which is the verification step NoteSpace leaves out. Password reset requests reveal nothing.
 - Login attempts are limited per IP and per account. The per-account limit means someone who knows an email can keep its owner from logging in for up to 15 minutes at a time; existing sessions keep working. There is no general API rate limit.
 - Unsaved edits rescued after a session ends live in that browser tab only, and are offered only if the note hasn't changed since.
 - Style CSP allows `'unsafe-inline'` (needed for positioned menus and the editor), and fonts come from Google Fonts; offline users get fallback fonts.

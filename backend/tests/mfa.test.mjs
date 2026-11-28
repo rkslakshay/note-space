@@ -1,5 +1,5 @@
-// Email verification, two-step sign-in (email codes), recovery codes, email change, sessions and
-// security history. Starts its own servers (ports 4460-4466): development servers that write email to a
+// Registration without email verification, two-step sign-in (email codes), recovery codes, sessions
+// and security history. Starts its own servers (ports 4460-4466): development servers that write email to a
 // test outbox (MAIL_DRIVER=outbox), one without email, and production serverless instances that send
 // through the real Mailjet driver to a local stand-in for Mailjet's Send API v3.1.
 import 'dotenv/config';
@@ -118,10 +118,6 @@ async function register(base = A, label = 'user') {
   c.registration = r;
   return c;
 }
-async function verifyEmailOf(c) {
-  const code = codeIn(lastMail(c.email, 'verify-email'));
-  return c('POST', '/account/email/verify', { code });
-}
 async function enableMfa(c) {
   const start = await c('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
   const code = codeIn(lastMail(c.email, 'step-up'));
@@ -143,57 +139,69 @@ ok(/needs MAILJET_API_KEY/.test(out(boot({ MAIL_DRIVER: 'mailjet' }))), 'Mailjet
 ok(/MAIL_FROM_EMAIL must be an email/.test(out(boot({ MAIL_DRIVER: 'mailjet', MAILJET_API_KEY: 'k', MAILJET_API_SECRET: 's', MAIL_FROM_EMAIL: 'nope' }))), 'invalid sender address is refused');
 ok(/CONFIG_OK/.test(out(boot({ NODE_ENV: 'production', CLIENT_ORIGIN: 'https://n.example' }))), 'production defaults to no email (features off), not to printing codes');
 
-// --- Registration and email verification ---
+// --- Registration: no email verification ---
 const alice = await register(A, 'alice');
 let r = alice.registration;
-ok(r.status === 201 && r.data.user.emailVerified === false && r.data.user.mfaEnabled === false, 'new accounts start unverified, without two-step sign-in');
-ok(r.data.verification.sent === true && !!r.data.verification.expiresAt, 'registration sends a verification code');
-const verifyMail = lastMail(alice.email, 'verify-email');
-const firstCode = codeIn(verifyMail);
-ok(!!firstCode && /expires in 10 minutes/.test(verifyMail.text) && verifyMail.html.includes(firstCode), 'the email holds a 6-digit code and says when it expires');
-let ch = await latestChallenge(alice.id, 'verify_email');
+ok(r.status === 201 && r.data.user.mfaEnabled === false && !('emailVerified' in r.data.user) && !('verification' in r.data), 'registration answers with the user only: no verification status');
+ok(!!alice.jar.ns_token && (await alice('GET', '/auth/me')).status === 200, 'a new account is signed in and usable straight away');
+await wait(200);
+ok(!lastMail(alice.email), 'no email is sent at registration');
+ok(!('emailVerifiedAt' in (await prisma.user.findUnique({ where: { id: alice.id } }))), 'the database has no verification column any more');
+for (const [m, u] of [['POST', '/account/email/verification'], ['POST', '/account/email/verify'], ['POST', '/account/email/change'], ['POST', '/account/email/change/confirm']]) {
+  ok((await alice(m, u, { code: '123456', newEmail: 'x@t.dev', password: PASSWORD })).status === 404, `${u} no longer exists`);
+}
+ok(!('emailVerified' in (await alice('GET', '/account/security')).data.security) && !('pendingEmail' in (await alice('GET', '/account/security')).data.security), 'the security overview has no verification or email-change state');
+
+// --- Emailed codes (here: the one that confirms turning on two-step sign-in) ---
+r = await alice('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
+ok(r.status === 200 && r.data.email.includes('•'), 'turning on two-step sign-in emails a code to the account address (shown masked), no verification needed first');
+const stepMail = lastMail(alice.email, 'step-up');
+const firstCode = codeIn(stepMail);
+ok(!!firstCode && /expires in 10 minutes/.test(stepMail.text) && stepMail.html.includes(firstCode), 'the email holds a 6-digit code and says when it expires');
+let ch = await latestChallenge(alice.id, 'mfa_enable');
 ok(ch.codeHash.length === 64 && ch.codeHash !== firstCode && !ch.codeHash.includes(firstCode), 'only a hash of the code is stored');
-r = await alice('POST', '/account/email/verify', { code: wrongCode(firstCode) });
+r = await alice('POST', '/account/mfa/enable', { code: wrongCode(firstCode) });
 ok(r.status === 400 && r.data.details[0].reason === 'incorrect' && r.data.details[0].attemptsLeft === 4, 'a wrong code is refused, with tries left');
-for (const bad of ['12345', 'abcdef', '1234567', '']) ok((await alice('POST', '/account/email/verify', { code: bad })).status === 400, `malformed code rejected: "${bad}"`);
-r = await alice('POST', '/account/email/verification');
+for (const bad of ['12345', 'abcdef', '1234567', '']) ok((await alice('POST', '/account/mfa/enable', { code: bad })).status === 400, `malformed code rejected: "${bad}"`);
+r = await alice('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
 ok(r.status === 429 && r.data.details[0].reason === 'cooldown', 'resending within a minute is refused');
 await backdate(ch.id, 61);
-r = await alice('POST', '/account/email/verification');
-const secondCode = codeIn(lastMail(alice.email, 'verify-email'));
-ok(r.status === 200 && secondCode && r.data.email.includes('•'), 'after the cooldown a new code is sent (address shown masked)');
-if (secondCode !== firstCode) ok((await alice('POST', '/account/email/verify', { code: firstCode })).status === 400, 'the earlier code no longer works');
-r = await alice('POST', '/account/email/verify', { code: secondCode });
-ok(r.status === 200 && r.data.user.emailVerified === true, 'the right code verifies the address');
-ok((await alice('POST', '/account/email/verify', { code: secondCode })).status === 400, 'a used code cannot be used again');
-ok((await alice('POST', '/account/email/verification')).status === 400, 'no codes for an address that is already verified');
+r = await alice('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
+const secondCode = codeIn(lastMail(alice.email, 'step-up'));
+ok(r.status === 200 && !!secondCode, 'after the cooldown a new code is sent');
+if (secondCode !== firstCode) ok((await alice('POST', '/account/mfa/enable', { code: firstCode })).status === 400, 'the earlier code no longer works');
+r = await alice('POST', '/account/mfa/enable', { code: secondCode });
+ok(r.status === 200 && r.data.recoveryCodes.length === 10, 'the right code turns two-step sign-in on');
+ok(!!(await prisma.authChallenge.findUnique({ where: { id: ch.id } })).consumedAt, 'and the code is used up');
+ok((await alice('POST', '/account/mfa/enable', { code: secondCode })).status !== 200, 'a used code cannot be used again');
 
 // Expiry and the attempt limit
 const exp = await register(A, 'expiry');
-ch = await latestChallenge(exp.id, 'verify_email');
+await exp('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
+ch = await latestChallenge(exp.id, 'mfa_enable');
 await prisma.authChallenge.update({ where: { id: ch.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
-r = await verifyEmailOf(exp);
+r = await exp('POST', '/account/mfa/enable', { code: codeIn(lastMail(exp.email, 'step-up')) });
 ok(r.status === 400 && r.data.details[0].reason === 'missing', 'an expired code is refused (no live challenge)');
 const lock = await register(A, 'lock');
-const lockCode = codeIn(lastMail(lock.email, 'verify-email'));
+await lock('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
+const lockCode = codeIn(lastMail(lock.email, 'step-up'));
 const statuses = [];
-for (let i = 0; i < 5; i++) statuses.push((await lock('POST', '/account/email/verify', { code: wrongCode(lockCode) })).data.details[0].reason);
+for (let i = 0; i < 5; i++) statuses.push((await lock('POST', '/account/mfa/enable', { code: wrongCode(lockCode) })).data.details[0].reason);
 ok(statuses.slice(0, 4).every((s) => s === 'incorrect') && statuses[4] === 'locked', `five wrong tries lock the code (${statuses})`);
-r = await lock('POST', '/account/email/verify', { code: lockCode });
+r = await lock('POST', '/account/mfa/enable', { code: lockCode });
 ok(r.status === 429 || r.status === 400, 'after the limit, even the right code is refused');
-ok(!(await prisma.user.findUnique({ where: { id: lock.id } })).emailVerifiedAt, 'and the address stays unverified');
+ok(!(await prisma.user.findUnique({ where: { id: lock.id } })).mfaEnabled, 'and two-step sign-in stays off');
 
 // Parallel guessing gets no extra tries
 const race = await register(A, 'race');
-const raceCode = codeIn(lastMail(race.email, 'verify-email'));
-const guesses = await Promise.all(Array.from({ length: 12 }, () => race('POST', '/account/email/verify', { code: wrongCode(raceCode) })));
-ch = await latestChallenge(race.id, 'verify_email');
+await race('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
+const raceCode = codeIn(lastMail(race.email, 'step-up'));
+const guesses = await Promise.all(Array.from({ length: 12 }, () => race('POST', '/account/mfa/enable', { code: wrongCode(raceCode) })));
+ch = await latestChallenge(race.id, 'mfa_enable');
 ok(ch.attempts === 5 && guesses.filter((g) => g.data?.details?.[0]?.reason === 'incorrect').length <= 5, `12 parallel guesses: only 5 were checked (attempts ${ch.attempts})`);
 
 // --- Turning on two-step sign-in ---
 const bob = await register(A, 'bob');
-ok((await bob('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD })).status === 400, 'two-step sign-in needs a verified email');
-await verifyEmailOf(bob);
 r = await bob('POST', '/account/security/challenge', { action: 'mfa_enable', password: 'wrong password' });
 ok(r.status === 400 && r.data.details[0].field === 'password', 'turning it on needs the password');
 ok((await bob('POST', '/account/security/challenge', { action: 'mfa_disable', password: PASSWORD })).status === 409, "can't ask to turn off what isn't on");
@@ -208,7 +216,7 @@ const stored = await prisma.recoveryCode.findMany({ where: { userId: bob.id } })
 ok(stored.length === 10 && stored.every((s) => s.codeHash.length === 64 && !codes.some((c) => s.codeHash.includes(c.replace('-', '')))), 'only hashes of the recovery codes are stored');
 ok((await bob('GET', '/auth/me')).data.user.mfaEnabled === true, 'the account shows two-step sign-in on');
 r = await bob('GET', '/account/security');
-ok(r.data.security.mfaEnabled && r.data.security.recoveryCodesRemaining === 10 && r.data.security.emailVerified, 'security overview');
+ok(r.data.security.mfaEnabled && r.data.security.recoveryCodesRemaining === 10, 'security overview');
 
 // --- Two-step login ---
 let { c: login, r: step1 } = await loginStep1(bob.email);
@@ -285,7 +293,6 @@ const newCodes = r.data.recoveryCodes;
 
 // Isolation: another user's code or challenge is useless
 const carol = await register(A, 'carol');
-await verifyEmailOf(carol);
 await carol('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
 r = await bob('POST', '/account/mfa/disable', { code: codeIn(lastMail(carol.email, 'step-up')) });
 ok(r.status === 400 && (await prisma.user.findUnique({ where: { id: bob.id } })).mfaEnabled, "another user's code can't change my settings");
@@ -295,10 +302,10 @@ ok((await login('POST', '/auth/mfa/verify', { recoveryCode: newCodes[0].replace(
 // CSRF / origin on the new endpoints
 const evil = { origin: 'https://evil.example' };
 ok((await login('POST', '/auth/mfa/verify', { code: '123456' }, evil)).status === 403, 'second step rejects a foreign Origin');
-for (const [u, b] of [['/account/security/challenge', { action: 'mfa_disable', password: PASSWORD }], ['/account/mfa/disable', { code: '123456' }], ['/account/email/change', { newEmail: 'x@t.dev', password: PASSWORD }], ['/account/sessions/revoke-others', {}]]) {
+for (const [u, b] of [['/account/security/challenge', { action: 'mfa_disable', password: PASSWORD }], ['/account/mfa/disable', { code: '123456' }], ['/account/sessions/revoke-others', {}]]) {
   ok((await bob('POST', u, b, evil)).status === 403, `${u} rejects a foreign Origin`);
 }
-for (const [m, u] of [['GET', '/account/security'], ['GET', '/account/sessions'], ['GET', '/account/security/events'], ['POST', '/account/email/verification'], ['POST', '/account/mfa/enable']]) {
+for (const [m, u] of [['GET', '/account/security'], ['GET', '/account/sessions'], ['GET', '/account/security/events'], ['POST', '/account/mfa/enable']]) {
   ok((await client(A)(m, u, m === 'GET' ? undefined : {})).status === 401, `${m} ${u} needs a session`);
 }
 
@@ -315,28 +322,11 @@ ok((await bob('POST', '/account/mfa/disable', { password: 'wrong password', reco
 ok((await bob('POST', '/account/mfa/disable', { password: PASSWORD, recoveryCode: 'AAAAA-BBBBB' })).status === 400, 'and a real recovery code');
 ok((await bob('POST', '/account/mfa/disable', { password: PASSWORD, recoveryCode: codes2[0] })).status === 200, 'password plus recovery code turns it off (lost email access)');
 
-// --- Changing the email address ---
-const dave = await register(A, 'dave');
-await verifyEmailOf(dave);
-const daveNew = newEmail('dave-new');
-ok((await dave('POST', '/account/email/change', { newEmail: daveNew, password: 'wrong password' })).status === 400, 'email change needs the password');
-ok((await dave('POST', '/account/email/change', { newEmail: alice.email, password: PASSWORD })).status === 409, 'an address in use is refused');
-ok((await dave('POST', '/account/email/change', { newEmail: dave.email, password: PASSWORD })).status === 400, 'the same address is refused');
-r = await dave('POST', '/account/email/change', { newEmail: daveNew, password: PASSWORD });
-ok(r.status === 200 && r.data.email.includes('•'), 'a code goes to the new address');
-await wait(300);
-ok(lastMail(dave.email, 'email-change-notice')?.text.includes(daveNew), 'the current address is told about the request');
-ok(!codeIn(lastMail(dave.email, 'email-change-notice')), 'the notice to the old address holds no code');
-ok((await dave('GET', '/account/security')).data.security.pendingEmail?.includes('•'), 'the pending change shows in settings');
-r = await dave('POST', '/account/email/change/confirm', { code: codeIn(lastMail(daveNew, 'change-email')) });
-ok(r.status === 200 && r.data.user.email === daveNew && r.data.user.emailVerified, 'confirming switches the address, verified');
-ok((await client(A)('POST', '/auth/login', { email: daveNew, password: PASSWORD })).status === 200, 'login with the new address');
-ok((await client(A)('POST', '/auth/login', { email: dave.email, password: PASSWORD })).status === 401, 'the old address no longer logs in');
-
 // --- Sessions ---
+const dave = await register(A, 'dave');
 const s1 = client(A), s2 = client(A);
-await s1('POST', '/auth/login', { email: daveNew, password: PASSWORD });
-await s2('POST', '/auth/login', { email: daveNew, password: PASSWORD }, { 'user-agent': 'Mozilla/5.0 (Android 14) TestPhone' });
+await s1('POST', '/auth/login', { email: dave.email, password: PASSWORD });
+await s2('POST', '/auth/login', { email: dave.email, password: PASSWORD }, { 'user-agent': 'Mozilla/5.0 (Android 14) TestPhone' });
 r = await s1('GET', '/account/sessions');
 const mine = r.data.sessions;
 ok(r.status === 200 && mine.length >= 3 && mine.filter((s) => s.current).length === 1, 'sessions are listed, current one marked');
@@ -354,19 +344,20 @@ ok((await prisma.userSession.count({ where: { userId: dave.id, revokedAt: null }
 
 // --- Security history ---
 const ev = (await bob('GET', '/account/security/events')).data.events.map((e) => e.type);
-for (const t of ['email_verified', 'mfa_enabled', 'mfa_challenge', 'mfa_success', 'login_success', 'mfa_failed', 'recovery_code_used', 'recovery_codes_regenerated', 'mfa_disabled']) {
+for (const t of ['mfa_enabled', 'mfa_challenge', 'mfa_success', 'login_success', 'mfa_failed', 'recovery_code_used', 'recovery_codes_regenerated', 'mfa_disabled']) {
   ok(ev.includes(t), `history records ${t}`);
 }
 await client(A)('POST', '/auth/login', { email: bob.email, password: 'wrong password' });
+await wait(300); // recorded without delaying the answer
 ok((await bob('GET', '/account/security/events')).data.events[0].type === 'login_failed', 'failed logins are recorded');
 const allEvents = JSON.stringify(await prisma.securityEvent.findMany({ where: { userId: { in: [bob.id, alice.id, dave.id] } } }));
 ok(![PASSWORD, loginCode, firstCode, codes[0], newCodes[0]].some((secret) => allEvents.includes(secret)), 'history never contains passwords, codes or recovery codes');
-ok(!(await alice('GET', '/account/security/events')).data.events.some((e) => e.type === 'mfa_enabled'), "each user sees only their own history");
+ok(!(await exp('GET', '/account/security/events')).data.events.some((e) => e.type === 'mfa_enabled'), "each user sees only their own history");
 
 // --- No email provider ---
 const nomail = await register(NOMAIL, 'nomail');
-ok(nomail.registration.status === 201 && nomail.registration.data.verification.sent === false, 'without email, registration still works and says nothing was sent');
-r = await nomail('POST', '/account/email/verification');
+ok(nomail.registration.status === 201 && (await nomail('GET', '/auth/me')).status === 200, 'without email, registration works and signs in');
+r = await nomail('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
 ok(r.status === 503 && /isn’t set up/.test(r.data.error), 'asking for a code explains that email is not configured');
 ok((await nomail('GET', '/account/security')).data.security.emailDelivery === false, 'settings know email is unavailable');
 
@@ -375,13 +366,11 @@ const P = 'http://localhost:4463/api', PB = 'http://localhost:4464/api';
 const prod = client(P, 'http://localhost:4463');
 prod.email = newEmail('prod');
 r = await prod('POST', '/auth/register', { name: 'Prod', email: prod.email, password: PASSWORD });
-const mjMessage = mailjet.messages.find((m) => m.to === prod.email);
-ok(r.status === 201 && r.data.verification.sent === true, 'production registration sends through Mailjet');
-ok(mjMessage && mjMessage.from === 'notes@example.org' && mjMessage.tag === 'verify-email' && mjMessage.text && mjMessage.html, 'Mailjet request: validated sender, text and HTML parts, CustomID');
-r = await prod('POST', '/account/email/verify', { code: codeIn(mjMessage) });
-ok(r.status === 200 && r.data.user.emailVerified, 'code delivered via Mailjet verifies the address');
+ok(r.status === 201 && !mailjet.messages.some((m) => m.to === prod.email), 'production registration sends no email');
 await prod('POST', '/account/security/challenge', { action: 'mfa_enable', password: PASSWORD });
-r = await prod('POST', '/account/mfa/enable', { code: codeIn(mailjet.messages.filter((m) => m.to === prod.email && m.tag === 'step-up').at(-1)) });
+const mjMessage = mailjet.messages.find((m) => m.to === prod.email);
+ok(mjMessage && mjMessage.from === 'notes@example.org' && mjMessage.tag === 'step-up' && mjMessage.text && mjMessage.html, 'Mailjet request: validated sender, text and HTML parts, CustomID');
+r = await prod('POST', '/account/mfa/enable', { code: codeIn(mjMessage) });
 ok(r.status === 200 && r.data.recoveryCodes.length === 10, 'two-step sign-in turned on in production');
 const pl = client(P, 'http://localhost:4463');
 r = await pl('POST', '/auth/login', { email: prod.email, password: PASSWORD });
@@ -401,7 +390,7 @@ const logs = prodA.log + prodB.log;
 const sentCodes = mailjet.messages.map(codeIn).filter(Boolean);
 const leaked = sentCodes.filter((code) => logs.includes(code));
 if (leaked.length) for (const code of leaked) { const i = logs.indexOf(code); console.log('LEAK CONTEXT:', JSON.stringify(logs.slice(Math.max(0, i - 120), i + 40))); }
-ok(sentCodes.length >= 3 && !leaked.length, 'no code ever appears in production logs');
+ok(sentCodes.length >= 2 && !leaked.length, 'no code ever appears in production logs');
 ok(/Mailjet did not accept the message/.test(logs), 'delivery failures are logged (without the code)');
 
 // --- Account deletion removes everything security-related ---
@@ -410,7 +399,7 @@ const leftovers = await Promise.all([prisma.authChallenge.count({ where: { userI
 ok(leftovers.every((x) => x === 0), `account deletion removes challenges, codes, sessions and history (${leftovers})`);
 
 for (const c of [alice, exp, lock, race, carol, nomail]) await c('DELETE', '/account', { password: PASSWORD, confirmation: 'DELETE' });
-const daveAgain = client(A); await daveAgain('POST', '/auth/login', { email: daveNew, password: PASSWORD }); await daveAgain('DELETE', '/account', { password: PASSWORD, confirmation: 'DELETE' });
+const daveAgain = client(A); await daveAgain('POST', '/auth/login', { email: dave.email, password: PASSWORD }); await daveAgain('DELETE', '/account', { password: PASSWORD, confirmation: 'DELETE' });
 const prodAgain = client(P, 'http://localhost:4463'); prodAgain.jar.ns_token = pl.jar.ns_token; await prodAgain('DELETE', '/account', { password: PASSWORD, confirmation: 'DELETE' });
 
 for (const c of children) c.kill();

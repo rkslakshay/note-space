@@ -1,10 +1,8 @@
-import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { mail, templates } from '../lib/mail.js';
 import { revokeSession, startSession } from '../middleware/auth.js';
 import { verifyPassword } from './accountController.js';
-import { publicUser, toPublicUser } from './authController.js';
 import {
   checkChallenge, consumeChallenge, issueChallenge, maskEmail, openChallenge, recordEvent, replaceRecoveryCodes,
   resendChallenge, useRecoveryCode,
@@ -45,75 +43,19 @@ async function useCode(userId, purpose, code) {
 
 export async function securityOverview(req, res) {
   const user = await currentUser(req.userId);
-  const [recoveryCodesRemaining, pendingChange] = await Promise.all([
-    prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } }),
-    openChallenge(user.id, 'change_email'),
-  ]);
+  const recoveryCodesRemaining = await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
   res.json({
     security: {
       email: user.email,
-      emailVerified: !!user.emailVerifiedAt,
       mfaEnabled: user.mfaEnabled,
       recoveryCodesRemaining,
       emailDelivery: mail.available,
-      pendingEmail: pendingChange ? maskEmail(pendingChange.email) : null,
     },
   });
 }
 
-// --- Email verification ---
-
-export async function sendVerificationCode(req, res) {
-  const user = await currentUser(req.userId);
-  if (user.emailVerifiedAt) throw new HttpError(400, 'Your email address is already verified.');
-  res.json(await sendCode({ user, purpose: 'verify_email', email: user.email, message: (code) => templates.verifyEmail(user.name, code) }));
-}
-
-export async function verifyEmail(req, res) {
-  const user = await currentUser(req.userId);
-  const challenge = await useCode(user.id, 'verify_email', req.body.code);
-  // Only the address the code was sent to can be verified (it may have changed in the meantime).
-  const { count } = await prisma.user.updateMany({ where: { id: user.id, email: challenge.email }, data: { emailVerifiedAt: new Date() } });
-  if (!count) throw new HttpError(409, 'Your email address changed after this code was sent. Ask for a new one.');
-  await recordEvent(user.id, 'email_verified', req);
-  const updated = await prisma.user.findUnique({ where: { id: user.id }, select: publicUser });
-  res.json({ user: toPublicUser(updated) });
-}
-
-// --- Changing the email address: confirmed with a code sent to the new address ---
-
-export async function startEmailChange(req, res) {
-  const user = await currentUser(req.userId);
-  await verifyPassword(user.id, req.body.password, 'password');
-  const { newEmail } = req.body;
-  if (newEmail === user.email) throw new HttpError(400, 'That is already your email address.', [{ field: 'newEmail', message: 'That is already your email address.' }]);
-  if (await prisma.user.findUnique({ where: { email: newEmail }, select: { id: true } })) {
-    throw new HttpError(409, 'That email address is already used by another account.', [{ field: 'newEmail', message: 'That email address is already used by another account.' }]);
-  }
-  const result = await sendCode({ user, purpose: 'change_email', email: newEmail, message: (code) => templates.changeEmail(user.name, code) });
-  // Tell the current address too, so a takeover attempt doesn't go unnoticed (best effort).
-  mail.send({ to: user.email, ...templates.emailChangeRequested(user.name, newEmail) }).catch((err) => console.error(`Email change notice not sent: ${err.message}`));
-  res.json(result);
-}
-
-export async function confirmEmailChange(req, res) {
-  const user = await currentUser(req.userId);
-  const challenge = await useCode(user.id, 'change_email', req.body.code);
-  try {
-    await prisma.user.update({ where: { id: user.id }, data: { email: challenge.email, emailVerifiedAt: new Date() } });
-  } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      throw new HttpError(409, 'That email address was taken by another account in the meantime.');
-    }
-    throw err;
-  }
-  await recordEvent(user.id, 'email_changed', req);
-  mail.send({ to: user.email, ...templates.emailChanged(user.name, challenge.email) }).catch((err) => console.error(`Email changed notice not sent: ${err.message}`));
-  const updated = await prisma.user.findUnique({ where: { id: user.id }, select: publicUser });
-  res.json({ user: toPublicUser(updated) });
-}
-
-// --- Two-step sign-in and recovery codes. Changes need the password and a fresh emailed code. ---
+// --- Two-step sign-in and recovery codes. Changes need the password and a fresh code emailed to the
+// account's address, so turning it on also shows that address can receive the codes. ---
 
 const ACTIONS = {
   mfa_enable: { needs: false, describe: 'turn on two-step sign-in' },
@@ -125,7 +67,6 @@ export async function startSecurityChallenge(req, res) {
   const { action, password } = req.body;
   const user = await currentUser(req.userId);
   await verifyPassword(user.id, password, 'password');
-  if (!user.emailVerifiedAt) throw new HttpError(400, 'Verify your email address first: the codes are sent there.');
   if (ACTIONS[action].needs !== user.mfaEnabled) {
     throw new HttpError(409, user.mfaEnabled ? 'Two-step sign-in is already on.' : 'Two-step sign-in is off.');
   }
@@ -135,8 +76,8 @@ export async function startSecurityChallenge(req, res) {
 export async function enableMfa(req, res) {
   const user = await currentUser(req.userId);
   if (user.mfaEnabled) throw new HttpError(409, 'Two-step sign-in is already on.');
-  const challenge = await useCode(user.id, 'mfa_enable', req.body.code);
-  if (challenge.email !== user.email || !user.emailVerifiedAt) throw new HttpError(409, 'Your email address changed. Please start again.');
+  // The code reaching the inbox is what shows two-step sign-in will work for this account.
+  await useCode(user.id, 'mfa_enable', req.body.code);
   const recoveryCodes = await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id: user.id }, data: { mfaEnabled: true } });
     return replaceRecoveryCodes(tx, user.id);

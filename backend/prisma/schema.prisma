@@ -8,30 +8,30 @@ datasource db {
 }
 
 model User {
-  id           String       @id @default(uuid())
-  name         String       @db.VarChar(80)
-  email        String       @unique @db.VarChar(255)
-  passwordHash String
+  id             String               @id @default(uuid())
+  name           String               @db.VarChar(80)
+  email          String               @unique @db.VarChar(255)
+  passwordHash   String
   // Bumped on password change: tokens signed with an older value stop working on every device.
-  tokenVersion Int          @default(0)
+  tokenVersion   Int                  @default(0)
   // Preferences; NULL means "never chosen", so the device's own setting stays in effect.
-  theme        String?      @db.VarChar(10)
-  notesView    String?      @db.VarChar(10)
+  theme          String?              @db.VarChar(10)
+  notesView      String?              @db.VarChar(10)
   // Set once the address has been confirmed with a code; cleared when the address changes.
-  emailVerifiedAt DateTime?
   // Email one-time codes as a second step at login (needs a verified email).
-  mfaEnabled   Boolean      @default(false)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  notes        Note[]
-  folders      Folder[]
-  tags         Tag[]
-  attachments  Attachment[]
-  noteVersions NoteVersion[]
+  mfaEnabled     Boolean              @default(false)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  notes          Note[]
+  folders        Folder[]
+  tags           Tag[]
+  attachments    Attachment[]
+  noteVersions   NoteVersion[]
   authChallenges AuthChallenge[]
   recoveryCodes  RecoveryCode[]
   sessions       UserSession[]
   securityEvents SecurityEvent[]
+  passwordResets PasswordResetToken[]
 }
 
 model Folder {
@@ -49,23 +49,23 @@ model Folder {
 }
 
 model Note {
-  id          String       @id @default(uuid())
-  title       String       @default("") @db.VarChar(200)
-  content     String       @default("")
-  plainText   String       @default("")
-  revision    Int          @default(0)
-  isPinned    Boolean      @default(false)
-  isArchived  Boolean      @default(false)
+  id          String        @id @default(uuid())
+  title       String        @default("") @db.VarChar(200)
+  content     String        @default("")
+  plainText   String        @default("")
+  revision    Int           @default(0)
+  isPinned    Boolean       @default(false)
+  isArchived  Boolean       @default(false)
   deletedAt   DateTime?
   userId      String
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   folderId    String?
-  folder      Folder?      @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  folder      Folder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
   tags        NoteTag[]
   attachments Attachment[]
   versions    NoteVersion[]
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 
   // Target of NoteVersion's composite foreign key (a version must belong to the note's owner).
   @@unique([id, userId])
@@ -204,4 +204,19 @@ model SecurityEvent {
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
+}
+
+// A password reset link. Only an HMAC of the token is stored; usedAt is also set when a newer link
+// replaces this one or the password changes.
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
