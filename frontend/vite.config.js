@@ -1,10 +1,17 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { storageCsp } from './build/storageCsp.js';
 
+// Narrows the page's Content-Security-Policy to the one Supabase project this build talks to. The CSP
+// header in vercel.json is static, so it can only allow https://*.supabase.co; the build adds a second
+// policy in a <meta> tag naming the exact project from SUPABASE_URL. Browsers enforce every policy, so
+// the effective rule is that one project. On Vercel the build fails without SUPABASE_URL. The URL is
+// public (it is in every signed URL); it is validated strictly in build/storageCsp.js.
+//
 // The API is proxied so the auth cookie stays same-origin (also lets <img> load protected attachments).
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), storageCsp()],
   build: {
     rollupOptions: {
       output: {
@@ -25,5 +32,14 @@ export default defineConfig({
   },
   preview: {
     proxy: { '/api': { target: 'http://localhost:4000', changeOrigin: true } },
+  },
+  // `npm test`: component and hook tests in jsdom, with the API replaced by an in-memory fake
+  // (src/test/fakeApi.js), so nothing depends on a running server or network.
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.js'],
+    include: ['src/**/*.test.{js,jsx}', 'build/**/*.test.js'],
+    restoreMocks: true,
+    testTimeout: 10000,
   },
 });

@@ -99,13 +99,14 @@ app.use('/api', routes);
 // Serve the built frontend (same origin as the API) when frontend/dist exists.
 const indexHtml = config.frontendDist && path.join(config.frontendDist, 'index.html');
 if (indexHtml && fs.existsSync(indexHtml)) {
-  // Note images may come from https URLs; everything else (scripts, API calls) is same-origin only.
+  // Same policy as vercel.json, with the exact storage origin when there is one.
   const csp = [
-    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: https:",
+    "default-src 'self'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
+    // Remote images in notes are never loaded (shown as a placeholder); attachments may redirect to storage.
+    `img-src 'self' data: blob:${storage.publicOrigin ? ` ${storage.publicOrigin}` : ''}`,
     // Browsers upload attachments straight to the storage service when there is one.
     `connect-src 'self'${storage.publicOrigin ? ` ${storage.publicOrigin}` : ''}`,
-    "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+    "media-src 'none'", "worker-src 'none'", "frame-src 'none'", "object-src 'none'", "manifest-src 'self'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
   ].join('; ');
   app.use((req, res, next) => {
     if (!req.path.startsWith('/api')) res.setHeader('Content-Security-Policy', csp);

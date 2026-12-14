@@ -77,7 +77,7 @@ export default function AppLayout() {
           Skip to content
         </a>
         <div className="flex h-full bg-sidebar">
-          <aside className={`hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out lg:block ${focusMode ? 'w-0' : collapsed ? 'w-[60px]' : 'w-[248px]'}`} inert={focusMode || undefined}>
+          <aside id="app-sidebar" aria-label="Sidebar" className={`hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out lg:block ${focusMode ? 'w-0' : collapsed ? 'w-[60px]' : 'w-[248px]'}`} inert={focusMode || undefined}>
             <Sidebar rail={collapsed} />
           </aside>
 

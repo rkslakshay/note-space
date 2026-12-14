@@ -17,6 +17,8 @@ export default function RichEditor({ content, editable = true, onChange, onUploa
     editable,
     onUpdate: ({ editor: e }) => changeRef.current?.(e.isEmpty ? '' : e.getHTML()),
     editorProps: {
+      // ProseMirror already gives the editable area role="textbox"; this names it for screen readers.
+      attributes: { 'aria-label': 'Note body', 'aria-multiline': 'true' },
       handleClickOn: (_view, _pos, node, _nodePos, event) => {
         // Ctrl/Cmd+click opens links while editing.
         const link = event.target.closest?.('a');

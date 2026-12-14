@@ -87,7 +87,7 @@
 
 @theme inline {
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-serif: 'Newsreader', ui-serif, Georgia, 'Times New Roman', serif;
+  --font-serif: 'Newsreader Variable', 'Newsreader', ui-serif, Georgia, 'Times New Roman', serif;
 
   --color-sidebar: var(--sidebar);
   --color-sidebar-hover: var(--sidebar-hover);
@@ -340,3 +340,7 @@ mark { background: var(--highlight); color: inherit; border-radius: 3px; padding
 .ns-rise { animation: rise 700ms var(--ease-out) both; }
 /* The live editor demo scrolls inside its card, so its formatting dock stays inside the card too. */
 .ns-demo .tiptap { min-height: 15rem; }
+
+/* Remote images in notes are shown as this placeholder instead of being loaded (see editor/extensions.js). */
+.remote-image { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; padding: 0.625rem 0.875rem; border: 1px dashed var(--color-line, #d8d2c7); border-radius: 8px; font-family: var(--font-sans); font-size: 13px; color: var(--color-fg-3, #6d675f); }
+.remote-image-link { font-weight: 500; color: var(--color-accent-text, #b4471c); text-decoration: underline; text-underline-offset: 2px; }

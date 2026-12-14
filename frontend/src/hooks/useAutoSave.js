@@ -12,22 +12,36 @@ export async function flushPendingSaves() {
 }
 
 // If the session ends while edits are unsaved (expired, or the password was changed elsewhere), they
-// are kept in this tab until the user is back, then offered for restoring. See NotePage.
-const draftKey = (noteId) => `ns-draft-${noteId}`;
+// are kept until the user is back, then offered for restoring (see NotePage). They are held in memory
+// only, never in localStorage/sessionStorage, so note text is not written to disk in plaintext: they
+// survive the in-app trip to the login page, not a reload or closed tab. While any are held, the
+// browser asks before the tab is closed or reloaded. (Encrypted local drafts come with E2EE.)
+const drafts = new Map(); // noteId -> { title?, content?, revision }
+// Bumped whenever held drafts are cleared (logout, another account signing in). A save that started
+// before that and fails afterwards must not bring its draft back.
+let draftEpoch = 0;
+
+function warnBeforeLeaving(e) {
+  if (!drafts.size) return;
+  e.preventDefault();
+  e.returnValue = '';
+}
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', warnBeforeLeaving);
 
 export function readDraft(noteId) {
-  try { return JSON.parse(sessionStorage.getItem(draftKey(noteId))); } catch { return null; }
+  return drafts.get(noteId) ?? null;
 }
 
 export function discardDraft(noteId) {
-  try { sessionStorage.removeItem(draftKey(noteId)); } catch { /* storage unavailable */ }
+  drafts.delete(noteId);
 }
 
 export function clearDrafts() {
-  try {
-    Object.keys(sessionStorage).filter((k) => k.startsWith('ns-draft-')).forEach((k) => sessionStorage.removeItem(k));
-  } catch { /* storage unavailable */ }
+  drafts.clear();
+  draftEpoch += 1;
 }
+
+export const hasHeldDrafts = () => drafts.size > 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Network failures, timeouts, rate limits and server errors are worth retrying; other 4xx are not.
@@ -76,6 +90,7 @@ export function useAutoSave(noteId, initialRevision, onSaved) {
     clearTimeout(retryTimer.current);
     if (inFlight.current || !pending.current || conflict.current) return;
     const payload = pending.current;
+    const epoch = draftEpoch;
     pending.current = null;
     inFlight.current = true;
     setStatus('saving');
@@ -92,9 +107,7 @@ export function useAutoSave(noteId, initialRevision, onSaved) {
       pending.current = pending.current || payload;
       setError(errorMessage(err, 'Save failed'));
       if (err.response?.status === 401) {
-        try {
-          sessionStorage.setItem(draftKey(noteId), JSON.stringify({ ...pending.current, revision: revision.current }));
-        } catch { /* too large or unavailable */ }
+        if (epoch === draftEpoch) drafts.set(noteId, { ...pending.current, revision: revision.current });
         setStatus('error');
       } else if (err.response?.status === 409) {
         conflict.current = true;

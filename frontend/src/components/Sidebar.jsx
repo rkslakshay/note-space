@@ -144,7 +144,13 @@ function AccountMenu({ rail }) {
 
 // Full sidebar, or an icon rail when `rail` is set (desktop collapsed state).
 export default function Sidebar({ rail = false, onNavigate, onClose }) {
-  const { collapsed, toggleCollapsed, openPalette } = useLayout();
+  const { collapsed, toggleCollapsed: toggleLayout, openPalette } = useLayout();
+  // The toggle is replaced by its counterpart (Hide <-> Show), so move keyboard focus to the new one.
+  const toggleCollapsed = () => {
+    const hadFocus = document.activeElement?.getAttribute('aria-controls') === 'app-sidebar';
+    toggleLayout();
+    if (hadFocus) setTimeout(() => document.querySelector('[aria-controls="app-sidebar"]')?.focus(), 0);
+  };
   const { toast, confirm } = useUI();
   const { folders, tags, refresh } = useWorkspace();
   const navigate = useNavigate();
@@ -223,7 +229,7 @@ export default function Sidebar({ rail = false, onNavigate, onClose }) {
     );
     return (
       <div className="flex h-full flex-col items-center py-2.5">
-        <IconButton label="Show sidebar" shortcut="Ctrl \" icon={PanelLeftOpen} iconSize={17} className="!h-9 !w-9 hover:!bg-sidebar-hover" onClick={toggleCollapsed} />
+        <IconButton label="Show sidebar" shortcut="Ctrl \" icon={PanelLeftOpen} iconSize={17} className="!h-9 !w-9 hover:!bg-sidebar-hover" onClick={toggleCollapsed} aria-expanded="false" aria-controls="app-sidebar" />
         <div className="mt-2 flex flex-col items-center gap-0.5">
           <IconButton label="Search" shortcut="Ctrl K" icon={Search} iconSize={17} className="!h-9 !w-9 hover:!bg-sidebar-hover" onClick={openPalette} />
         </div>
@@ -251,7 +257,7 @@ export default function Sidebar({ rail = false, onNavigate, onClose }) {
         <Logo />
         {onClose
           ? <IconButton label="Close menu" icon={X} iconSize={18} className="hover:!bg-sidebar-hover" onClick={onClose} />
-          : !collapsed && <IconButton label="Hide sidebar" shortcut="Ctrl \" icon={PanelLeftClose} iconSize={16} className="hover:!bg-sidebar-hover" onClick={toggleCollapsed} />}
+          : !collapsed && <IconButton label="Hide sidebar" shortcut="Ctrl \" icon={PanelLeftClose} iconSize={16} className="hover:!bg-sidebar-hover" onClick={toggleCollapsed} aria-expanded="true" aria-controls="app-sidebar" />}
       </div>
 
       <div className="space-y-px px-2 pt-1">

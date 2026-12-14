@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { clearDrafts, flushPendingSaves } from '../hooks/useAutoSave';
 import { accountApi, errorMessage } from '../api/client';
@@ -41,6 +41,15 @@ export function AuthProvider({ children }) {
     window.addEventListener('ns:unauthorized', onUnauthorized);
     return () => window.removeEventListener('ns:unauthorized', onUnauthorized);
   }, [checkSession]);
+
+  // Edits held in memory after a session ended belong to that account: if someone else signs in on
+  // this tab, they are dropped rather than kept around.
+  const lastUserId = useRef(null);
+  useEffect(() => {
+    if (!user) return;
+    if (lastUserId.current && lastUserId.current !== user.id) clearDrafts();
+    lastUserId.current = user.id;
+  }, [user]);
 
   // The account's theme wins over this device's once known; until one is chosen the device's stays.
   const accountTheme = user?.preferences?.theme;
