@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Archive, ChevronDown, ChevronsUpDown, FileText, Hash, Home, LogOut, Monitor, Moon, MoreHorizontal,
+  Archive, CalendarDays, ChevronDown, ChevronsUpDown, FileText, Hash, Home, LogOut, Monitor, Moon, MoreHorizontal,
   Keyboard, PanelLeftClose, PanelLeftOpen, Pencil, Pin, Plus, Search, Settings, Sun, Trash2, X,
 } from 'lucide-react';
 import {
@@ -21,6 +21,7 @@ const primaryNav = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/notes', label: 'All notes', icon: FileText },
   { to: '/pinned', label: 'Pinned', icon: Pin },
+  { to: '/daily', label: 'Daily notes', icon: CalendarDays },
 ];
 const secondaryNav = [
   { to: '/archive', label: 'Archive', icon: Archive },

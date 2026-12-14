@@ -30,7 +30,7 @@ export function assertRevision(note, baseRevision) {
  *   editing session keeps the state from before the session instead of every auto-save.
  * Returns true when a version was created. Must run inside the transaction holding lockNote().
  */
-export async function snapshotIfMeaningful(tx, { userId, noteId, previous, next, force = false }) {
+export async function snapshotIfMeaningful(tx, { userId, noteId, previous, next, force = false, retention = config.versionRetention }) {
   if (previous.title === next.title && previous.content === next.content) return false;
   if (!previous.title.trim() && !previous.content.trim()) return false;
 
@@ -43,17 +43,17 @@ export async function snapshotIfMeaningful(tx, { userId, noteId, previous, next,
   if (!force && latest && Date.now() - latest.createdAt.getTime() < config.versionIntervalMs) return false;
 
   await tx.noteVersion.create({ data: { noteId, userId, title: previous.title, content: previous.content } });
-  await pruneVersions(tx, userId, noteId);
+  await pruneVersions(tx, userId, noteId, retention);
   return true;
 }
 
-// Retention: keep the newest `versionRetention` versions of this note only. Scoped by note and owner,
+// Retention: keep the newest `retention` (VERSION_RETENTION; fewer for demo accounts) versions of this note only. Scoped by note and owner,
 // so it can never touch another note's or another user's history (or the note itself).
-export async function pruneVersions(tx, userId, noteId) {
+export async function pruneVersions(tx, userId, noteId, retention = config.versionRetention) {
   const stale = await tx.noteVersion.findMany({
     where: { noteId, userId },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: config.versionRetention,
+    skip: retention,
     select: { id: true },
   });
   if (stale.length) {

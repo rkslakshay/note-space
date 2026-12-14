@@ -4,6 +4,7 @@ import { app } from './app.js';
 import { prisma } from './lib/prisma.js';
 import { purgeExpiredRevocations } from './controllers/authController.js';
 import { limitStore } from './lib/limitStore.js';
+import { resetDemoAccounts } from './services/demoReset.js';
 
 try {
   await prisma.$connect();
@@ -17,6 +18,10 @@ const purge = () => Promise.all([purgeExpiredRevocations(), limitStore.purge()])
   .catch((err) => console.error('Cleanup failed:', err.message));
 purge();
 setInterval(purge, 6 * 60 * 60 * 1000).unref();
+// Shared demo accounts (when switched on) are reset once a day, as the Vercel cron does.
+if (config.demoAccounts) {
+  setInterval(() => resetDemoAccounts().catch((err) => console.error('Demo reset failed:', err.message)), 24 * 60 * 60 * 1000).unref();
+}
 
 if (config.storage.driver === 'local') await fs.mkdir(config.uploadDir, { recursive: true });
 

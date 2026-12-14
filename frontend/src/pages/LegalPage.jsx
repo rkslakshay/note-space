@@ -19,10 +19,14 @@ const DOCS = {
       ['What it does not do', [
         'No advertising, no analytics, no selling or sharing of your data.',
         'Notes are not end-to-end encrypted. They travel over HTTPS and are stored in the server’s database, so the server’s operator could technically access them.',
-        'The page loads its fonts from Google Fonts, which means your browser contacts Google’s servers for them.',
+        'Fonts are served by NoteSpace itself; pages don’t contact Google Fonts or any other third party.',
+      ]],
+      ['Demo accounts', [
+        'The demo accounts offered on the sign-in page are shared: their sign-in details are public, every visitor sees what others write in them, and their content is reset to sample notes once a day. Don’t put anything personal in them.',
+        'Demo sessions end after 4 hours or at the daily reset. Their password, profile, two-step sign-in and deletion are locked, and they have smaller limits.',
       ]],
       ['Cookies', [
-        'A cookie that keeps you signed in: httpOnly (not readable by page scripts), sent only to this site, and ending after 7 days or when you log out. While you finish a two-step sign-in, a second cookie ties that sign-in to your browser for up to 10 minutes. After you sign in, a third cookie marks the browser as one you have used, for 180 days, so it can still request password-reset links if others have used up your address’s allowance; it holds a one-way code, not your address. All are essential: there are no tracking cookies. The browser’s own storage keeps your theme and a few layout choices on your device.',
+        'A cookie that keeps you signed in: httpOnly (not readable by page scripts), sent only to this site, and ending after 7 days (4 hours for demo accounts) or when you log out. While you finish a two-step sign-in, a second cookie ties that sign-in to your browser for up to 10 minutes. After you sign in, a third cookie marks the browser as one you have used, for 180 days, so it can still request password-reset links if others have used up your address’s allowance; it holds a one-way code, not your address. All are essential: there are no tracking cookies. The browser’s own storage keeps your theme and a few layout choices on your device.',
       ]],
       ['Your control', [
         'Export everything you have written, with its history and files, from Settings → Your data.',

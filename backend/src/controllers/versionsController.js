@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js';
+import { versionRetentionFor } from '../lib/demo.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { detailInclude, getOwnedNote, htmlToText, toDetail } from '../services/noteService.js';
 import { assertRevision, lockNote, snapshotIfMeaningful } from '../services/versionService.js';
@@ -50,6 +51,7 @@ export async function restoreVersion(req, res) {
     if (version.title === current.title && version.content === current.content) return; // already current
 
     await snapshotIfMeaningful(tx, {
+      retention: versionRetentionFor(req),
       userId: req.userId,
       noteId: current.id,
       previous: { title: current.title, content: current.content },

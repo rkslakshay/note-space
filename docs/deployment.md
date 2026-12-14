@@ -13,6 +13,11 @@ rather than bill. Check each provider's current terms and quotas before you star
 From the providers' official pages on that date (Vercel: Hobby plan, limits, function usage, cron
 usage, terms §4; Supabase: pricing, billing docs; Mailjet: pricing). Check them again before you start.
 
+> **Re-checked 9 December 2026** (`docs/phase-7-deployment-audit.md`): limits unchanged. Two Vercel
+> statements differ. The Hobby **plan page** no longer mentions personal/non-commercial use (re-read
+> Vercel's terms), and it now describes going over quota as the feature being *blocked until 30 days
+> have passed*, not as a paused deployment. Supabase Free still has **no automatic backups**.
+
 | | Free | What happens at the limit | What would cost money (avoid) |
 | --- | --- | --- | --- |
 | **Vercel Hobby** | Free; personal, non-commercial use only (terms §4). Monthly: 1M function invocations, 4 active-CPU hours, 360 GB-hrs provisioned memory, 100 GB fast data transfer, 10 GB fast origin transfer, 1M CDN requests. Functions up to 300 s, 2 GB memory. Cron: once a day at most, timing ±59 min (Vercel now calls Cron Jobs a legacy feature, moving to "Schedules"; `vercel.json` crons still apply) | **Not billed: the deployment is paused** (visitors get `503 DEPLOYMENT_PAUSED`). Vercel's docs say a paused Hobby team does not resume on its own after the 30 days; you have to contact support or upgrade | Upgrading to Pro; adding a card. Vercel's general terms allow charging a card on record for anomalous use, so **don't add a payment method** to the Hobby account |

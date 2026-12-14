@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, CheckCircle2, Download, LayoutGrid, List, Monitor, Moon, Sun, Trash2,
+  AlertTriangle, CheckCircle2, Download, Info, LayoutGrid, List, Monitor, Moon, Sun, Trash2,
 } from 'lucide-react';
 import {
   Button, DialogFooter, DialogHeader, Field, Modal, Notice, PasswordInput, Segmented,
@@ -352,11 +352,17 @@ function SectionNav({ active, onGo }) {
 export default function SettingsPage() {
   useDocumentTitle('Settings');
   const [active, go] = useActiveSection();
+  const { user } = useAuth();
   return (
     <>
       <TopBar crumbs={[{ label: 'Home', to: '/' }, { label: 'Settings' }]} hideNewNote />
       <div className="mx-auto max-w-[1000px] px-4 pb-16 pt-3 sm:px-8 lg:pt-5">
         <h1 className="title-page mb-4 lg:mb-8">Settings</h1>
+        {user?.isDemo && (
+          <Notice tone="warning" icon={Info} className="mb-6">
+            This is a shared demo account. Appearance and exports work, but the name, password, two-step sign-in, other visitors’ sessions and account deletion are locked.
+          </Notice>
+        )}
         <div className="lg:grid lg:grid-cols-[170px_minmax(0,1fr)] lg:gap-10">
           <SectionNav active={active} onGo={go} />
           <div className="min-w-0">

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { prisma } from '../lib/prisma.js';
 import { HttpError } from '../lib/httpError.js';
+import { isDemoEmail, sessionLifetimeFor } from '../lib/demo.js';
 
 export const COOKIE_NAME = 'ns_token';
 const ALGORITHM = 'HS256';
@@ -10,14 +11,15 @@ const ALGORITHM = 'HS256';
 // Starts a signed-in session: a token in the httpOnly cookie and a row that lists it (id = the jti).
 export async function startSession(req, res, user) {
   const jti = crypto.randomUUID();
+  // Shared demo accounts get short sessions (lib/demo.js); everyone else config.jwtExpiresIn.
   const token = jwt.sign({ sub: user.id, ver: user.tokenVersion ?? 0 }, config.jwtSecret, {
-    algorithm: ALGORITHM, expiresIn: config.jwtExpiresIn, jwtid: jti,
+    algorithm: ALGORITHM, expiresIn: sessionLifetimeFor(user.email), jwtid: jti,
   });
   const { exp } = jwt.decode(token);
   await prisma.userSession.create({
     data: { id: jti, userId: user.id, userAgent: String(req.get('user-agent') || '').slice(0, 200), expiresAt: new Date(exp * 1000) },
   });
-  res.cookie(COOKIE_NAME, token, cookieOptions);
+  res.cookie(COOKIE_NAME, token, { ...cookieOptions, maxAge: exp * 1000 - Date.now() });
   return jti;
 }
 
@@ -60,12 +62,13 @@ export async function requireAuth(req, _res, next) {
   // Tokens issued before `ver` existed count as version 0.
   const [revoked, user] = await Promise.all([
     prisma.revokedToken.findUnique({ where: { jti: payload.jti }, select: { jti: true } }),
-    prisma.user.findUnique({ where: { id: payload.sub }, select: { tokenVersion: true } }),
+    prisma.user.findUnique({ where: { id: payload.sub }, select: { tokenVersion: true, email: true } }),
   ]);
   if (revoked || !user || (payload.ver ?? 0) !== user.tokenVersion) {
     return next(new HttpError(401, 'Session expired, please log in again'));
   }
   req.userId = payload.sub;
+  req.isDemo = isDemoEmail(user.email);
   req.token = payload;
   // "Last active" for the session list, written at most every five minutes and never awaited.
   prisma.userSession.updateMany({

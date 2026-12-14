@@ -106,6 +106,9 @@ export const config = {
     outboxDir: env.MAIL_OUTBOX_DIR,
   },
   cronSecret: env.CRON_SECRET || null,
+  // Shared demo accounts shown on the login page (see lib/demo.js). On by default in development;
+  // in production only with DEMO_ACCOUNTS=true (then run `npm run demo:seed`).
+  demoAccounts: env.DEMO_ACCOUNTS ? env.DEMO_ACCOUNTS === 'true' : !isProd,
   storage: {
     driver: storageDriver,
     url: supabaseUrl,

@@ -11,10 +11,11 @@ import { attemptLimiter } from '../middleware/rateLimit.js';
 import { background, sleep } from '../lib/background.js';
 import { findUsableToken, resetPassword as applyReset, sendResetLink } from '../services/passwordReset.js';
 import { config } from '../config.js';
+import { DEMO_ACCOUNTS, DEMO_PASSWORD, demoEnabled, isDemoEmail } from '../lib/demo.js';
 
 export const publicUser = { id: true, name: true, email: true, createdAt: true, theme: true, notesView: true, mfaEnabled: true };
 export const toPublicUser = ({ id, name, email, createdAt, theme, notesView, mfaEnabled }) => ({
-  id, name, email, createdAt, preferences: { theme, notesView }, mfaEnabled: !!mfaEnabled,
+  id, name, email, createdAt, preferences: { theme, notesView }, mfaEnabled: !!mfaEnabled, isDemo: isDemoEmail(email),
 });
 
 // Between the password and the second step, the login is tied to this browser by an httpOnly cookie
@@ -38,6 +39,8 @@ export function clearSession(res) {
 
 export async function register(req, res) {
   const { name, email, password } = req.body;
+  // Demo addresses are reserved: an account under one would be shown and treated as a shared demo.
+  if (isDemoEmail(email)) throw new HttpError(400, 'This address is reserved for demo accounts.', [{ field: 'email', reason: 'reserved' }]);
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new HttpError(409, 'An account with this email already exists');
   const passwordHash = await bcrypt.hash(password, 12);
@@ -50,7 +53,12 @@ export async function register(req, res) {
 
 export async function login(req, res) {
   const { email, password } = req.body;
-  const retryAfter = await loginAttempts.take(email);
+  const demo = isDemoEmail(email);
+  // Demo accounts only work while the server offers them (their password is public).
+  if (demo && !demoEnabled()) throw new HttpError(401, 'Invalid email or password');
+  // Their password is public, so the per-account limit would only let anyone lock visitors out of the
+  // demo; the per-IP limit on the route still applies.
+  const retryAfter = demo ? 0 : await loginAttempts.take(email);
   if (retryAfter) {
     res.setHeader('Retry-After', retryAfter);
     throw new HttpError(429, 'Too many login attempts for this account. Please try again later.');
@@ -145,8 +153,18 @@ export async function me(req, res) {
 }
 
 // What this server can do, for the sign-up and sign-in screens (no account details).
-export function features(_req, res) {
-  res.json({ features: { emailDelivery: mail.available } });
+export async function features(_req, res) {
+  res.json({ features: { emailDelivery: mail.available, demoAccounts: await availableDemoAccounts() } });
+}
+
+// The demo accounts that exist on this server (run `npm run demo:seed` to create them), with their
+// public sign-in details. Empty when demo accounts are turned off.
+async function availableDemoAccounts() {
+  if (!demoEnabled()) return [];
+  const found = await prisma.user.findMany({ where: { email: { in: DEMO_ACCOUNTS.map((a) => a.email) } }, select: { email: true } });
+  const existing = new Set(found.map((u) => u.email));
+  return DEMO_ACCOUNTS.filter((a) => existing.has(a.email))
+    .map(({ email, name, role, description }) => ({ email, name, role, description, password: DEMO_PASSWORD }));
 }
 
 // --- Forgotten passwords ---
@@ -193,6 +211,7 @@ async function takeResetAllowance(req, email) {
 export async function forgotPassword(req, res) {
   if (!mail.available) throw new HttpError(503, NO_RESET);
   const { email } = req.body;
+  if (isDemoEmail(email)) throw new HttpError(400, 'Demo accounts don’t have a password to reset. Their sign-in details are on the login page.');
   const retryAfter = await takeResetAllowance(req, email);
   if (retryAfter) {
     res.setHeader('Retry-After', retryAfter);

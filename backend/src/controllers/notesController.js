@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js';
+import { versionRetentionFor } from '../lib/demo.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import {
   assertFolderOwned, assertTagsOwned, detailInclude, getOwnedNote, htmlToText,
@@ -86,6 +87,7 @@ export async function updateNote(req, res) {
       if (current.deletedAt) throw new HttpError(409, 'Restore this note from Trash before editing it');
       assertRevision(current, baseRevision);
       await snapshotIfMeaningful(tx, {
+        retention: versionRetentionFor(req),
         userId: req.userId,
         noteId: id,
         previous: { title: current.title, content: current.content },
@@ -137,4 +139,46 @@ export async function deleteNotePermanently(req, res) {
 export async function emptyTrash(req, res) {
   const count = await purgeNotes(req.userId, { deletedAt: { not: null } });
   res.json({ ok: true, count });
+}
+
+// --- Daily notes ---
+// One note per user and calendar day. The browser sends its own local date (YYYY-MM-DD), so "today"
+// follows the writer's time zone; the server stores a plain DATE and never converts it.
+const dayTitle = (date) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+const asDate = (date) => new Date(`${date}T00:00:00Z`);
+
+// Opens the daily note for a date, creating it the first time. A note in Trash is returned as it is
+// (the editor offers to restore it) rather than duplicated. Two simultaneous first opens both get the
+// same note: the unique (userId, dailyDate) index makes the second insert fail, and it then reads.
+export async function openDailyNote(req, res) {
+  const { date } = req.body;
+  const where = { userId_dailyDate: { userId: req.userId, dailyDate: asDate(date) } };
+  let note = await prisma.note.findUnique({ where, include: detailInclude });
+  let created = false;
+  if (!note) {
+    try {
+      note = await prisma.note.create({
+        data: { userId: req.userId, dailyDate: asDate(date), title: dayTitle(date), content: '', plainText: '' },
+        include: detailInclude,
+      });
+      created = true;
+    } catch (err) {
+      if (err.code !== 'P2002') throw err;
+      note = await prisma.note.findUnique({ where, include: detailInclude });
+    }
+  }
+  res.status(created ? 201 : 200).json({ note: toDetail(note), created });
+}
+
+// The days in a range that have a daily note (not in Trash), for the calendar.
+export async function listDailyNotes(req, res) {
+  const { from, to } = req.validatedQuery;
+  const rows = await prisma.note.findMany({
+    where: { userId: req.userId, deletedAt: null, dailyDate: { gte: asDate(from), lte: asDate(to) } },
+    orderBy: { dailyDate: 'asc' },
+    select: { id: true, dailyDate: true, title: true, updatedAt: true },
+  });
+  res.json({ days: rows.map((r) => ({ date: r.dailyDate.toISOString().slice(0, 10), id: r.id, title: r.title, updatedAt: r.updatedAt })) });
 }

@@ -65,6 +65,9 @@ export const notesApi = {
   restore: (id) => api.post(`/notes/${id}/restore`),
   destroy: (id) => api.delete(`/notes/${id}/permanent`),
   emptyTrash: () => api.delete('/notes/trash').then((r) => r.data.count),
+  // Daily notes: opens (or creates) the note for a local date (YYYY-MM-DD); lists the days in a range.
+  openDaily: (date) => api.post('/notes/daily', { date }).then((r) => r.data), // { note, created }
+  listDaily: (from, to) => api.get('/notes/daily', { params: { from, to } }).then((r) => r.data.days),
   // The file goes straight to storage through a one-time upload URL (serverless request bodies are
   // limited to 4.5 MB), then the API checks what arrived and records it.
   upload: async (id, file, onProgress) => {

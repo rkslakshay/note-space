@@ -11,6 +11,7 @@ import NotesPage from './pages/NotesPage';
 // The editor (Tiptap) is the heaviest part of the bundle; load it on demand.
 const NotePage = lazy(() => import('./pages/NotePage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const DailyPage = lazy(() => import('./pages/DailyPage'));
 const MfaPage = lazy(() => import('./pages/MfaPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'));
@@ -63,6 +64,7 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="notes" element={<NotesPage kind="all" />} />
         <Route path="notes/:id" element={<Suspense fallback={<PageLoader />}><NotePage /></Suspense>} />
+        <Route path="daily" element={<Suspense fallback={<PageLoader />}><DailyPage /></Suspense>} />
         <Route path="pinned" element={<NotesPage kind="pinned" />} />
         <Route path="archive" element={<NotesPage kind="archive" />} />
         <Route path="trash" element={<NotesPage kind="trash" />} />

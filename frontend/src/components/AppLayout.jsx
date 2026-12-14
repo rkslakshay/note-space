@@ -4,6 +4,7 @@ import Sidebar from './Sidebar';
 import CommandPalette from './CommandPalette';
 import ShortcutsDialog from './ShortcutsDialog';
 import ErrorBoundary from './ErrorBoundary';
+import DemoBanner from './DemoBanner';
 import { WorkspaceProvider } from '../context/WorkspaceContext';
 import { LayoutContext } from '../context/LayoutContext';
 
@@ -98,6 +99,7 @@ export default function AppLayout() {
               onScroll={(e) => e.currentTarget.toggleAttribute('data-scrolled', e.currentTarget.scrollTop > 4)}
               className="relative h-full overflow-y-auto bg-canvas outline-none lg:rounded-card lg:shadow-sheet"
             >
+              <DemoBanner />
               <ErrorBoundary key={location.pathname}><Outlet /></ErrorBoundary>
             </main>
           </div>

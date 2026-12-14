@@ -2,6 +2,7 @@ import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { config } from '../config.js';
+import { DEMO_UPLOAD_QUOTA_BYTES, isDemoEmail } from '../lib/demo.js';
 import { HttpError, notFound } from '../lib/httpError.js';
 import { signUploadToken, verifyUploadToken } from '../lib/uploadTokens.js';
 import { ALLOWED_TYPES, matchesSignature } from '../middleware/upload.js';
@@ -27,8 +28,11 @@ async function assertRoomFor(userId, size) {
     prisma.attachment.aggregate({ where: { userId }, _sum: { size: true } }),
     config.storageLimitBytes ? prisma.attachment.aggregate({ _sum: { size: true } }) : null,
   ]);
-  if ((mine._sum.size ?? 0) + size > config.uploadQuotaBytes) {
-    throw new HttpError(413, `Storage limit reached (${Math.round(config.uploadQuotaBytes / 1024 / 1024)} MB). Delete some attachments first.`);
+  // Shared demo accounts get a small allowance, since anyone can upload to them.
+  const owner = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+  const quota = isDemoEmail(owner?.email) ? DEMO_UPLOAD_QUOTA_BYTES : config.uploadQuotaBytes;
+  if ((mine._sum.size ?? 0) + size > quota) {
+    throw new HttpError(413, `Storage limit reached (${Math.round(quota / 1024 / 1024)} MB). Delete some attachments first.`);
   }
   if (all && (all._sum.size ?? 0) + size > config.storageLimitBytes) {
     throw new HttpError(507, 'This NoteSpace server has no file storage left. Please contact its administrator.');

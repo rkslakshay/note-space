@@ -125,7 +125,8 @@ const FAQ = [
 ];
 
 export default function Landing() {
-  const { user } = useAuth();
+  const { user, features } = useAuth();
+  const hasDemo = !user && features?.demoAccounts?.length > 0;
   const { theme, toggleTheme } = useTheme();
   const page = useReveal();
   useDocumentTitle(null);
@@ -167,6 +168,7 @@ export default function Landing() {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link to={primary.to} className="btn btn-primary btn-lg !h-11 !px-5 text-[15px]">{primary.label}<ArrowRight size={16} aria-hidden="true" /></Link>
                 {!user && <Link to="/login" className="btn btn-secondary btn-lg !h-11 !px-5 text-[15px]">Sign in</Link>}
+                {hasDemo && <Link to="/login#demo" className="btn btn-ghost btn-lg !h-11 !px-4 text-[15px]">Try a demo account</Link>}
               </div>
               <ul className="mt-5 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-fg-3">
                 {['No card, no trial', 'Export everything', 'Delete your account any time'].map((t) => (

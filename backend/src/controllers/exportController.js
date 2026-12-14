@@ -144,7 +144,7 @@ async function writeArchive(zip, userId) {
     (cursor) => prisma.note.findMany({
       where: { userId }, ...paged(NOTE_PAGE, cursor),
       select: {
-        id: true, title: true, content: true, revision: true, isPinned: true, isArchived: true, deletedAt: true, folderId: true, createdAt: true, updatedAt: true,
+        id: true, title: true, content: true, revision: true, dailyDate: true, isPinned: true, isArchived: true, deletedAt: true, folderId: true, createdAt: true, updatedAt: true,
         tags: { select: { tagId: true } },
         attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } },
       },

@@ -54,6 +54,8 @@ model Note {
   content     String        @default("")
   plainText   String        @default("")
   revision    Int           @default(0)
+  // Set on daily notes only: the calendar day (in the writer's own time zone) the note belongs to.
+  dailyDate   DateTime?     @db.Date
   isPinned    Boolean       @default(false)
   isArchived  Boolean       @default(false)
   deletedAt   DateTime?
@@ -69,6 +71,8 @@ model Note {
 
   // Target of NoteVersion's composite foreign key (a version must belong to the note's owner).
   @@unique([id, userId])
+  // At most one daily note per user and day (NULLs, i.e. ordinary notes, don't collide).
+  @@unique([userId, dailyDate])
   @@index([userId, deletedAt, isArchived, updatedAt])
   @@index([folderId])
 }

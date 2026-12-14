@@ -20,7 +20,7 @@ export function htmlToText(html = '') {
 }
 
 export const listSelect = {
-  id: true, title: true, isPinned: true, isArchived: true, deletedAt: true,
+  id: true, title: true, isPinned: true, isArchived: true, deletedAt: true, dailyDate: true,
   folderId: true, createdAt: true, updatedAt: true,
   folder: { select: { id: true, name: true, color: true } },
   tags: { select: { tag: { select: { id: true, name: true } } } },

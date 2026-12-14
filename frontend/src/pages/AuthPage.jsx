@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Button, Field, Notice, PasswordInput,
 } from '../components/ui';
 import AuthShell from '../components/AuthShell';
+import DemoAccounts from '../components/DemoAccounts';
 import { errorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -12,7 +13,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function AuthPage({ mode }) {
   const isLogin = mode === 'login';
-  const { login, register } = useAuth();
+  const { login, register, features } = useAuth();
+  const demoAccounts = features?.demoAccounts ?? [];
+  const [demoBusy, setDemoBusy] = useState('');
   const navigate = useNavigate();
   const location = useLocation();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
@@ -20,6 +23,24 @@ export default function AuthPage({ mode }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useDocumentTitle(isLogin ? 'Log in' : 'Create account');
+
+  // /login#demo (from the landing and sign-up pages) scrolls to the demo accounts once they load.
+  useEffect(() => {
+    if (location.hash === '#demo' && demoAccounts.length) document.getElementById('demo')?.scrollIntoView({ block: 'center' });
+  }, [location.hash, demoAccounts.length]);
+
+  // One click: signs in with the demo account's public details. GuestOnly then opens the app.
+  const tryDemo = async (account) => {
+    setError('');
+    setDemoBusy(account.email);
+    try {
+      await login(account.email, account.password);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDemoBusy('');
+    }
+  };
 
   const set = (k) => (e) => {
     setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -89,10 +110,17 @@ export default function AuthPage({ mode }) {
                 <Link to="/forgot-password" state={{ email: form.email.trim() }} className="rounded text-fg-3 hover:text-fg hover:underline">Forgot password?</Link>
               </p>
             )}
-            <Button type="submit" variant="primary" size="lg" loading={busy} className="!mt-5 w-full">
+            <Button type="submit" variant="primary" size="lg" loading={busy} disabled={!!demoBusy} className="!mt-5 w-full">
               {isLogin ? 'Log in' : 'Create account'}
             </Button>
           </form>
+
+          {isLogin && <DemoAccounts accounts={demoAccounts} onTry={tryDemo} busyEmail={demoBusy} disabled={busy || !!demoBusy} />}
+          {!isLogin && demoAccounts.length > 0 && (
+            <p className="mt-4 text-center text-[13px] text-fg-3">
+              Not sure yet? <Link to="/login#demo" className="rounded font-medium text-accent-text hover:underline">Try a demo account</Link> first.
+            </p>
+          )}
 
           <p className="mt-6 text-center text-[13px] text-fg-3">
             {isLogin ? "Don't have an account? " : 'Already have an account? '}

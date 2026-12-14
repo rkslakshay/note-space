@@ -2,6 +2,8 @@ import { prisma } from '../lib/prisma.js';
 import { limitStore } from '../lib/limitStore.js';
 import { storage } from '../storage/index.js';
 import { purgeExpiredRevocations } from '../controllers/authController.js';
+import { config } from '../config.js';
+import { resetDemoAccounts } from './demoReset.js';
 
 /**
  * Stored objects that no attachment refers to and that are older than `minAgeMs`: uploads that were
@@ -29,6 +31,9 @@ export async function runMaintenance({ orphanMinAgeMs = 24 * 60 * 60 * 1000 } = 
   await prisma.passwordResetToken.deleteMany({ where: { expiresAt: { lt: dayAgo } } });
   await prisma.userSession.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date() } }, { revokedAt: { lt: dayAgo } }] } });
   await prisma.securityEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) } } });
+  // Shared demo accounts go back to their sample content once a day (only while they are switched on).
+  // Runs before the orphan clean-up, which then also removes any demo file whose deletion failed.
+  const demo = config.demoAccounts ? await resetDemoAccounts() : [];
   const limits = await limitStore.purge();
   const { total, orphans } = await findOrphans({ minAgeMs: orphanMinAgeMs });
   const failed = await storage.remove(orphans.map((o) => o.key));
@@ -37,5 +42,7 @@ export async function runMaintenance({ orphanMinAgeMs = 24 * 60 * 60 * 1000 } = 
     expiredLimitsPurged: Number(limits),
     storedObjects: total,
     orphansRemoved: orphans.length - failed.length,
+    demoAccountsReset: demo.filter((d) => !d.error).length,
+    demoResetFailures: demo.filter((d) => d.error).length,
   };
 }

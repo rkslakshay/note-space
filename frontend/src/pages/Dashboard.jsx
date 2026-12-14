@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Archive, ArrowRight, CheckSquare, FileText, Folder, FolderPlus, Hash, NotebookPen, Paperclip, Pin, Plus, Search, Trash2,
+  Archive, ArrowRight, CalendarDays, CheckSquare, LayoutTemplate, FileText, Folder, FolderPlus, Hash, NotebookPen, Paperclip, Pin, Plus, Search, Trash2,
 } from 'lucide-react';
 import {
   Button, EmptyState, FolderDot, NoteListSkeleton, Notice,
@@ -9,7 +9,8 @@ import {
 import { NoteList } from '../components/NoteCard';
 import TopBar from '../components/TopBar';
 import FolderDialog from '../components/FolderDialog';
-import { api, errorMessage } from '../api/client';
+import { todayKey } from '../utils/dates';
+import { api, errorMessage, notesApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLayout } from '../context/LayoutContext';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -17,6 +18,9 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useNoteActions } from '../hooks/useNoteActions';
 import { useCreateNote, EMPTY_CHECKLIST } from '../hooks/useCreateNote';
 import { timeAgo } from '../utils/format';
+
+// Loaded only when the picker is first opened, so the dashboard bundle stays small.
+const TemplateDialog = lazy(() => import('../components/TemplateDialog'));
 
 function greeting() {
   const h = new Date().getHours();
@@ -123,7 +127,22 @@ export default function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [folderOpen, setFolderOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [openingToday, setOpeningToday] = useState(false);
+  const navigate = useNavigate();
   useDocumentTitle('Home');
+
+  // Opens (or starts) today's daily note, in the user's own time zone.
+  const openToday = async () => {
+    setOpeningToday(true);
+    try {
+      const { note, created } = await notesApi.openDaily(todayKey());
+      navigate(`/notes/${note.id}`, { state: { isNew: created } });
+    } catch (err) {
+      setError(errorMessage(err, 'Could not open today’s note'));
+      setOpeningToday(false);
+    }
+  };
 
   const load = useCallback(() => {
     api.get('/dashboard').then((r) => { setData(r.data); setError(''); }).catch((err) => setError(errorMessage(err)));
@@ -161,8 +180,11 @@ export default function Dashboard() {
         <div className="mt-3 flex flex-wrap gap-1.5">
           <Button variant="primary" size="sm" icon={Plus} loading={creating} onClick={() => createNote()}>New note</Button>
           <Button variant="ghost" size="sm" icon={CheckSquare} disabled={creating} onClick={() => createNote({ content: EMPTY_CHECKLIST })}>Checklist</Button>
+          <Button variant="ghost" size="sm" icon={CalendarDays} loading={openingToday} disabled={creating} onClick={openToday}>Today’s note</Button>
+          <Button variant="ghost" size="sm" icon={LayoutTemplate} disabled={creating} onClick={() => setTemplatesOpen(true)}>Template</Button>
           <Button variant="ghost" size="sm" icon={FolderPlus} onClick={() => setFolderOpen(true)}>Folder</Button>
         </div>
+        {templatesOpen && <Suspense fallback={null}><TemplateDialog open onClose={() => setTemplatesOpen(false)} /></Suspense>}
 
         {error && (
           <Notice className="mt-6" action={<Button size="sm" onClick={load}>Try again</Button>}>{error}</Notice>

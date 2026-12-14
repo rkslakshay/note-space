@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
-  Archive, ArchiveRestore, ArrowLeft, FileQuestion, History, Maximize2, Minimize2, MoreHorizontal, Pin, RotateCcw, Trash2,
+  Archive, ArchiveRestore, ArrowLeft, FileDown, FileQuestion, History, Maximize2, Minimize2, MoreHorizontal, Pin, RotateCcw, Trash2,
 } from 'lucide-react';
 import RichEditor from '../components/editor/RichEditor';
 import Attachments, { ACCEPTED_TYPES, MAX_BYTES } from '../components/Attachments';
@@ -19,6 +19,7 @@ import { useUI } from '../context/UIContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useLayout } from '../context/LayoutContext';
 import { formatDateTime, timeAgo } from '../utils/format';
+import { htmlToMarkdown, markdownFileName } from '../utils/markdown';
 
 function SaveStatus({ status, error, onRetry }) {
   const map = {
@@ -222,6 +223,7 @@ function Editor({ initial, onReplaced }) {
                     {note.isArchived ? 'Unarchive' : 'Archive'}
                   </MenuItem>
                   <MenuItem icon={History} onClick={openHistory}>Version history</MenuItem>
+                  <MenuItem icon={FileDown} onClick={() => downloadMarkdown(title, contentRef.current)}>Download as Markdown</MenuItem>
                   <MenuSeparator />
                   <MenuItem icon={Trash2} danger onClick={async () => { await flush(); actions.trash(note); }}>Move to Trash</MenuItem>
                 </Menu>
@@ -341,4 +343,17 @@ export default function NotePage() {
     <Editor key={`${state.note.id}:${state.note.revision}`} initial={state.note}
       onReplaced={(note) => setState((st) => ({ ...st, note }))} />
   );
+}
+
+// Saves the note, as it is on screen, as a Markdown file (converted in the browser; nothing is sent).
+function downloadMarkdown(title, html) {
+  const blob = new Blob([htmlToMarkdown(html, title)], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = markdownFileName(title);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

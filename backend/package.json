@@ -4,7 +4,7 @@
   "description": "NoteSpace API",
   "scripts": {
     "test": "node tests/api.test.mjs && node tests/security.test.mjs",
-    "dev": "node --watch src/index.js",
+    "dev": "node --watch-path=src src/index.js",
     "start": "node src/index.js",
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
@@ -13,6 +13,7 @@
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
     "cleanup:test-data": "node scripts/cleanup-test-data.mjs",
+    "demo:seed": "node scripts/demo-seed.mjs",
     "test:production": "node tests/production.test.mjs",
     "test:versions": "node tests/versions.test.mjs",
     "test:account": "node tests/account.test.mjs",
@@ -20,6 +21,10 @@
     "test:mfa": "node tests/mfa.test.mjs",
     "test:reset": "node tests/passwordReset.test.mjs",
     "test:deploy": "node tests/deploy.test.mjs",
+    "test:demo": "node tests/demo.test.mjs",
+    "test:demo-reset": "node tests/demoReset.test.mjs",
+    "test:daily": "node tests/daily.test.mjs",
+    "test:cron-demo": "node tests/cronDemo.test.mjs",
     "storage:setup": "node scripts/storage-setup.mjs",
     "cleanup:orphan-files": "node scripts/cleanup-orphan-files.mjs"
   },
